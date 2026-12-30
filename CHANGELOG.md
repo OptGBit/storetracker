@@ -4,6 +4,11 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.0] - 2026-12-30
+
+### Added
+- **Live Point-to-Scan Visual Mode (`camera` plugin):** Switching to **Visual Scan** now opens a live low-resolution viewfinder right inside the app that automatically checks frames every ~1.8 seconds in the background — just point the camera at a product with a saved photo to match it without tapping the shutter (includes a **Pause / Resume** button; **Take Photo** and **From Gallery** remain available below).
+
 ## [1.10.0] - 2026-12-30
 
 ### Improved (Scanning & Visual Detection)

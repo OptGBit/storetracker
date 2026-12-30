@@ -11,6 +11,7 @@ import '../services/app_settings_service.dart';
 import '../services/scan_cart_service.dart';
 import '../services/visual_matcher_service.dart';
 import '../utils/friendly_error.dart';
+import '../widgets/live_visual_scanner.dart';
 import 'product_detail_screen.dart';
 import 'product_form_screen.dart';
 
@@ -61,7 +62,6 @@ class _ScannerScreenState extends State<ScannerScreen>
   bool _handlingScan = false;
   bool _cameraPausedForRoute = false;
   bool _matchingVisual = false;
-  Uint8List? _lastVisualPhotoBytes;
   List<VisualMatch> _visualMatches = const [];
   Map<int, Uint8List?> _matchThumbnails = const {};
   String? _statusMessage;
@@ -278,7 +278,6 @@ class _ScannerScreenState extends State<ScannerScreen>
 
     setState(() {
       _matchingVisual = true;
-      _lastVisualPhotoBytes = photoBytes;
       _visualMatches = const [];
       _matchThumbnails = const {};
       _statusMessage = 'Matching photo against your catalog...';
@@ -707,53 +706,36 @@ class _ScannerScreenState extends State<ScannerScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                height: 220,
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: cs.outlineVariant),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _lastVisualPhotoBytes != null
-                    ? Image.memory(
-                        _lastVisualPhotoBytes!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Center(
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            size: 48,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.image_search_rounded,
-                                size: 52, color: cs.primary),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Match a product by photo',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Works best for products that already have a saved photo.',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
+              LiveVisualScanner(
+                active: _mode == _ScanMode.visual && !_matchingVisual,
+                onMatchesFound: (frameBytes, matches) async {
+                  final thumbs = <int, Uint8List?>{};
+                  for (final m in matches) {
+                    final id = m.product.id;
+                    if (id == null) continue;
+                    thumbs[id] = await AppDatabase.instance
+                        .readProductPhotoBytes(m.product.photoFilename);
+                  }
+                  if (!mounted || _mode != _ScanMode.visual) return;
+                  await HapticFeedback.mediumImpact();
+                  setState(() {
+                    _visualMatches = matches;
+                    _matchThumbnails = thumbs;
+                    _statusMessage =
+                        'Found ${matches.length} offline match${matches.length == 1 ? '' : 'es'}';
+                  });
+                },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              Text(
+                'Point your camera at a product with a saved photo, or capture one manually below.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
