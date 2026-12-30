@@ -67,6 +67,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   Map<int, Uint8List?> _matchThumbnails = const {};
   String? _statusMessage;
   VoidCallback? _dismissScanToast;
+  String? _lastCalcBarcode;
+  DateTime? _lastCalcBarcodeAt;
 
   @override
   void initState() {
@@ -160,6 +162,18 @@ class _ScannerScreenState extends State<ScannerScreen>
 
       if (product != null) {
         if (_addToCalculatorMode) {
+          final now = DateTime.now();
+          final isSameCode = _lastCalcBarcode == code;
+          final elapsed = _lastCalcBarcodeAt != null
+              ? now.difference(_lastCalcBarcodeAt!)
+              : const Duration(days: 1);
+          // Prevent accidental runaway adds when holding the same barcode in view.
+          if (isSameCode && elapsed < const Duration(milliseconds: 3500)) {
+            return;
+          }
+          _lastCalcBarcode = code;
+          _lastCalcBarcodeAt = now;
+
           final added = ScanCartService.instance.addProduct(product);
           await SystemSound.play(SystemSoundType.click);
           if (mounted) {
@@ -176,8 +190,8 @@ class _ScannerScreenState extends State<ScannerScreen>
               },
             );
           }
-          // Brief cooldown so holding the same barcode doesn't spam additions.
-          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          // Short cooldown for switching to a different barcode immediately.
+          await Future<void>.delayed(const Duration(milliseconds: 450));
           return;
         }
         if (_quickCountMode) {

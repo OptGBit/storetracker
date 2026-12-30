@@ -32,6 +32,8 @@ class _LiveVisualScannerState extends State<LiveVisualScanner>
   bool _capturing = false;
   bool _pausedByUser = false;
   String? _errorMessage;
+  int? _lastCandidateId;
+  int _stableHits = 0;
 
   @override
   void initState() {
@@ -80,7 +82,7 @@ class _LiveVisualScannerState extends State<LiveVisualScanner>
       );
       final controller = CameraController(
         preferred,
-        ResolutionPreset.low,
+        ResolutionPreset.medium,
         enableAudio: false,
       );
       await controller.initialize();
@@ -141,7 +143,21 @@ class _LiveVisualScannerState extends State<LiveVisualScanner>
       final matches =
           await VisualMatcherService.instance.findMatchesBytes(bytes);
       if (!mounted || !widget.active || _pausedByUser) return;
-      if (matches.isNotEmpty) {
+      if (matches.isEmpty || matches.first.similarity < 0.80) {
+        _lastCandidateId = null;
+        _stableHits = 0;
+        return;
+      }
+      // Require 2 consecutive matching frames to eliminate false positives while moving.
+      final topId = matches.first.product.id;
+      if (topId != null && topId == _lastCandidateId) {
+        _stableHits++;
+      } else {
+        _lastCandidateId = topId;
+        _stableHits = 1;
+      }
+      if (_stableHits >= 2) {
+        _stableHits = 0;
         widget.onMatchesFound(bytes, matches);
       }
     } catch (_) {

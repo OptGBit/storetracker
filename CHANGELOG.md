@@ -4,6 +4,12 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.3] - 2026-12-30
+
+### Fixed / Improved
+- **Smarter Duplicate-Scan Protection in `Add to Calc`:** Holding the same barcode in front of the camera now applies a **3.5s cooldown** so items aren't added repeatedly by accident, while switching to a **different** barcode still scans almost instantly (**0.45s**).
+- **More Accurate Live Visual Scanning:** Upgraded the live visual viewfinder from `ResolutionPreset.low` to `ResolutionPreset.medium` for sharper color/packaging detail, raised live auto-match threshold to **≥80%**, and required **2 consecutive matching frames** on the same product to prevent false positives while moving the camera.
+
 ## [1.11.2] - 2026-12-30
 
 ### Fixed
