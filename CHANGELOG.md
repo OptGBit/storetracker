@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.10.0] - 2026-12-30
+
+### Improved (Scanning & Visual Detection)
+- **Upgraded Visual Product Matcher (`local_color_grid_v2`):** Center-crops the middle 75% of photos to reduce background clutter and applies exposure/brightness normalization across the 4×4 spatial grid so products match reliably across dimmer and brighter lighting. Existing product photos auto-reindex on the next visual scan.
+- **Expanded Barcode Format Support:** Added `DataMatrix` and `PDF417` support alongside UPC, EAN, Code 128, Code 39, and QR codes.
+- **Match Confidence Labels:** Visual Match result cards now label matches as **Strong** (≥90%), **Good** (≥82%), or exact percentage.
+
 ## [1.9.0] - 2026-12-30
 
 ### Added

@@ -45,7 +45,7 @@ class VisualMatcherService {
 
   static const String _tfliteAsset = 'assets/models/mobilenet_v3_embedder.tflite';
   static const String _tfliteModelId = 'mobilenet_v3_small';
-  static const String _fallbackModelId = 'local_color_grid_v1';
+  static const String _fallbackModelId = 'local_color_grid_v2';
 
   final PlatformTfliteEmbedder _embedder = PlatformTfliteEmbedder();
   Future<void>? _initFuture;
@@ -54,7 +54,7 @@ class VisualMatcherService {
   String get activeModelId =>
       _embedder.isLoaded ? _tfliteModelId : _fallbackModelId;
 
-  double get matchThreshold => _embedder.isLoaded ? 0.72 : 0.80;
+  double get matchThreshold => _embedder.isLoaded ? 0.72 : 0.76;
 
   bool get isUsingTflite => _embedder.isLoaded;
 
@@ -102,14 +102,28 @@ class VisualMatcherService {
     return extractLocalDescriptor(upright);
   }
 
-  /// Deterministic 100% offline 128-dim descriptor:
-  /// 64-bin RGB color histogram (4x4x4) + 4x4 spatial cell mean RGB & luma (64 dims).
+  /// Deterministic 100% offline 128-dim descriptor (v2):
+  /// - Center-crops the middle 75% to suppress background clutter
+  /// - 64-bin normalized chroma/RGB histogram (4x4x4)
+  /// - 4x4 spatial grid of exposure-normalized (R, G, B, Luma) means (64 dims)
   static Float32List extractLocalDescriptor(img.Image source) {
-    final resized = img.copyResize(source, width: 64, height: 64);
+    final cropW = (source.width * 0.75).round().clamp(1, source.width);
+    final cropH = (source.height * 0.75).round().clamp(1, source.height);
+    final cropX = ((source.width - cropW) / 2).round();
+    final cropY = ((source.height - cropH) / 2).round();
+    final cropped = img.copyCrop(
+      source,
+      x: cropX,
+      y: cropY,
+      width: cropW,
+      height: cropH,
+    );
+    final resized = img.copyResize(cropped, width: 64, height: 64);
     final features = List<double>.filled(128, 0.0);
 
-    // 1. 4x4x4 RGB histogram (indices 0..63)
+    // 1. 4x4x4 RGB histogram (indices 0..63) + global luma mean for lighting invariance
     const totalPixels = 64 * 64;
+    var globalLumaSum = 0.0;
     for (var y = 0; y < 64; y++) {
       for (var x = 0; x < 64; x++) {
         final p = resized.getPixel(x, y);
@@ -117,10 +131,12 @@ class VisualMatcherService {
         final gBin = (p.g.toInt() >> 6).clamp(0, 3);
         final bBin = (p.b.toInt() >> 6).clamp(0, 3);
         features[(rBin << 4) | (gBin << 2) | bBin] += 1.0 / totalPixels;
+        globalLumaSum += (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) / 255.0;
       }
     }
+    final lumaScale = (globalLumaSum / totalPixels).clamp(0.15, 1.0);
 
-    // 2. 4x4 spatial grid mean (R, G, B, Luma) (indices 64..127)
+    // 2. 4x4 spatial grid mean (exposure-normalized R, G, B, Luma) (indices 64..127)
     const cellSize = 16;
     const cellPixels = cellSize * cellSize;
     var offset = 64;
@@ -137,14 +153,14 @@ class VisualMatcherService {
             bSum += p.b / 255.0;
           }
         }
-        final rMean = rSum / cellPixels;
-        final gMean = gSum / cellPixels;
-        final bMean = bSum / cellPixels;
+        final rMean = (rSum / cellPixels) / (lumaScale * 2.0);
+        final gMean = (gSum / cellPixels) / (lumaScale * 2.0);
+        final bMean = (bSum / cellPixels) / (lumaScale * 2.0);
         final luma = 0.299 * rMean + 0.587 * gMean + 0.114 * bMean;
-        features[offset++] = rMean;
-        features[offset++] = gMean;
-        features[offset++] = bMean;
-        features[offset++] = luma;
+        features[offset++] = rMean.clamp(0.0, 1.0);
+        features[offset++] = gMean.clamp(0.0, 1.0);
+        features[offset++] = bMean.clamp(0.0, 1.0);
+        features[offset++] = luma.clamp(0.0, 1.0);
       }
     }
 

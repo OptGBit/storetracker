@@ -50,6 +50,8 @@ class _ScannerScreenState extends State<ScannerScreen>
           BarcodeFormat.code128,
           BarcodeFormat.code39,
           BarcodeFormat.qrCode,
+          BarcodeFormat.dataMatrix,
+          BarcodeFormat.pdf417,
         ],
       );
 
@@ -878,7 +880,11 @@ class _ScannerScreenState extends State<ScannerScreen>
                   const SizedBox(width: 8),
                   Chip(
                     label: Text(
-                      '${(match.similarity * 100).toStringAsFixed(0)}%',
+                      match.similarity >= 0.90
+                          ? 'Strong ${(match.similarity * 100).toStringAsFixed(0)}%'
+                          : match.similarity >= 0.82
+                              ? 'Good ${(match.similarity * 100).toStringAsFixed(0)}%'
+                              : '${(match.similarity * 100).toStringAsFixed(0)}%',
                     ),
                   ),
                 ],
