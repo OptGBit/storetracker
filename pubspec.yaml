@@ -1,7 +1,7 @@
 name: storetracker
 description: 100% offline, local-first product inventory tracker with on-device barcode and visual product scanning.
 publish_to: "none"
-version: 1.11.3+17
+version: 1.11.4+18
 
 environment:
   sdk: ">=3.9.0 <4.0.0"

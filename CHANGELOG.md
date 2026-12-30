@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.4] - 2026-12-30
+
+### Improved (Barcode Scanner Accuracy)
+- **Focused `scanWindow` Framing:** Restricted barcode detection strictly to the centered frame box so stray barcodes on nearby shelf items aren't scanned accidentally.
+- **720p HD Camera Resolution:** Set `cameraResolution: Size(1280, 720)` and `detectionTimeoutMs: 250` on `MobileScannerController` for sharper decoding of small/dense EAN-13 & UPC barcodes.
+- **One-Tap `1× / 2×` Zoom Toggle:** Added a quick zoom button inside the barcode viewfinder to help read tiny barcodes on cans, bottles, or medicine packs.
+
 ## [1.11.3] - 2026-12-30
 
 ### Fixed / Improved

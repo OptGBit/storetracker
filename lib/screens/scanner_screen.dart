@@ -44,6 +44,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   MobileScannerController _createController() => MobileScannerController(
         autoStart: false,
         detectionSpeed: DetectionSpeed.normal,
+        detectionTimeoutMs: 250,
+        cameraResolution: const Size(1280, 720),
         formats: const [
           BarcodeFormat.upcA,
           BarcodeFormat.upcE,
@@ -60,6 +62,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   _ScanMode _mode = _ScanMode.barcode;
   late bool _addToCalculatorMode = widget.initialAddToCalculator;
   bool _quickCountMode = false;
+  bool _zoomedIn = false;
   bool _handlingScan = false;
   bool _cameraPausedForRoute = false;
   bool _matchingVisual = false;
@@ -595,46 +598,81 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Widget _buildBarcodeView(ColorScheme cs) {
-    return MobileScanner(
-      key: ValueKey(_scannerKey),
-      controller: _scannerController,
-      onDetect: _onBarcodeDetected,
-      errorBuilder: (context, error, _) => _buildCameraErrorView(cs, error),
-      overlayBuilder: (context, _) => Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(
-            child: Container(
-              width: 260,
-              height: 170,
-              decoration: BoxDecoration(
-                border: Border.all(color: cs.primary, width: 3),
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 32,
-            child: Center(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'Align a barcode or QR code inside the frame.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boxW = (constraints.maxWidth * 0.78).clamp(200.0, 290.0);
+        final boxH = (constraints.maxHeight * 0.34).clamp(140.0, 190.0);
+        final scanWindow = Rect.fromCenter(
+          center: Offset(constraints.maxWidth / 2, constraints.maxHeight / 2),
+          width: boxW,
+          height: boxH,
+        );
+        return MobileScanner(
+          key: ValueKey(_scannerKey),
+          controller: _scannerController,
+          scanWindow: scanWindow,
+          onDetect: _onBarcodeDetected,
+          errorBuilder: (context, error, _) => _buildCameraErrorView(cs, error),
+          overlayBuilder: (context, _) => Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(
+                child: Container(
+                  width: boxW,
+                  height: boxH,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: cs.primary, width: 3),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
               ),
-            ),
+              Positioned(
+                left: 24,
+                right: 24,
+                bottom: 24,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          'Align barcode inside the box.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () async {
+                        final next = !_zoomedIn;
+                        try {
+                          await _scannerController.setZoomScale(next ? 0.5 : 0.0);
+                          if (mounted) setState(() => _zoomedIn = next);
+                        } catch (_) {
+                          // Device camera may not support zoom.
+                        }
+                      },
+                      child: Text(_zoomedIn ? '2×' : '1×'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
