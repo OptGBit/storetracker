@@ -4,6 +4,12 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.2] - 2026-12-30
+
+### Fixed
+- **Stuck White Bottom Bar on Calculator After Scanning:** Replaced the **Add to Calc** bottom `SnackBar` in `ScannerScreen` (which could stay stuck over the Calculator keypad on Android and linger after closing the scanner) with the compact, theme-matched **top Undo popup** (`showTopUndoToast`, 2.2s auto-dismiss, immediately cleared when leaving the scanner).
+- **Theme-Matched Floating SnackBars:** Added a global `SnackBarThemeData` matching Light/Dark themes so no screen flashes a bright white bottom bar in Dark Mode.
+
 ## [1.11.1] - 2026-12-30
 
 ### Polished (UX Critique Refinements)

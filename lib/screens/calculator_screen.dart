@@ -217,6 +217,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       ),
     );
     if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
     setState(() {});
   }
 

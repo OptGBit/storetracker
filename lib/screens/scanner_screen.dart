@@ -12,6 +12,7 @@ import '../services/scan_cart_service.dart';
 import '../services/visual_matcher_service.dart';
 import '../utils/friendly_error.dart';
 import '../widgets/live_visual_scanner.dart';
+import '../widgets/top_undo_toast.dart';
 import 'product_detail_screen.dart';
 import 'product_form_screen.dart';
 
@@ -65,6 +66,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   List<VisualMatch> _visualMatches = const [];
   Map<int, Uint8List?> _matchThumbnails = const {};
   String? _statusMessage;
+  VoidCallback? _dismissScanToast;
 
   @override
   void initState() {
@@ -92,6 +94,7 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   @override
   void dispose() {
+    _dismissScanToast?.call();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_scannerController.dispose());
     super.dispose();
@@ -161,23 +164,17 @@ class _ScannerScreenState extends State<ScannerScreen>
           await SystemSound.play(SystemSoundType.click);
           if (mounted) {
             final settings = AppSettingsService.instance;
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Added ${added.name} (${settings.formatCurrency(added.unitPrice)})'
-                    ' ×${added.quantity} • Total: ${settings.formatCurrency(ScanCartService.instance.total)}',
-                  ),
-                  duration: const Duration(milliseconds: 2200),
-                  action: SnackBarAction(
-                    label: 'Undo',
-                    onPressed: () {
-                      ScanCartService.instance.decrementItem(added.key);
-                    },
-                  ),
-                ),
-              );
+            _dismissScanToast?.call();
+            _dismissScanToast = showTopUndoToast(
+              context: context,
+              icon: Icons.add_shopping_cart_rounded,
+              duration: const Duration(milliseconds: 2200),
+              message:
+                  'Added ${added.name} (${settings.formatCurrency(added.unitPrice)})',
+              onUndo: () {
+                ScanCartService.instance.decrementItem(added.key);
+              },
+            );
           }
           // Brief cooldown so holding the same barcode doesn't spam additions.
           await Future<void>.delayed(const Duration(milliseconds: 1200));

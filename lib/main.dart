@@ -82,6 +82,16 @@ class _StoreTrackerAppState extends State<StoreTrackerApp>
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
       ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: cs.surfaceContainerHigh,
+        contentTextStyle: TextStyle(color: cs.onSurface),
+        actionTextColor: cs.primary,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: cs.outlineVariant),
+        ),
+      ),
       extensions: [isDark ? InventoryColors.dark : InventoryColors.light],
     );
   }
