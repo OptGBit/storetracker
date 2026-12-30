@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/dashboard_screen.dart';
@@ -13,7 +15,8 @@ import 'theme/inventory_colors.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppSettingsService.instance.load();
-  await VisualMatcherService.instance.initialize();
+  // Warm up visual matcher after first frame so cold start stays instant on older phones.
+  unawaited(VisualMatcherService.instance.initialize());
   runApp(const StoreTrackerApp());
 }
 

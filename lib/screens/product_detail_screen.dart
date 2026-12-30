@@ -325,6 +325,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           ? Image.memory(
                               _photoBytes!,
                               fit: BoxFit.cover,
+                              cacheWidth: 960,
+                              gaplessPlayback: true,
                               errorBuilder: (_, __, ___) => Icon(
                                 Icons.inventory_2_outlined,
                                 size: 64,

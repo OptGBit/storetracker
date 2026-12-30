@@ -731,6 +731,9 @@ class _ScannerScreenState extends State<ScannerScreen>
                             width: 68,
                             height: 68,
                             fit: BoxFit.cover,
+                            cacheWidth: 204,
+                            cacheHeight: 204,
+                            gaplessPlayback: true,
                             errorBuilder: (_, __, ___) => _thumbPlaceholder(cs),
                           )
                         : _thumbPlaceholder(cs),
@@ -905,6 +908,8 @@ class _QuickCountSheetState extends State<_QuickCountSheet> {
                       ? Image.memory(
                           widget.thumbnailBytes!,
                           fit: BoxFit.cover,
+                          cacheWidth: 720,
+                          gaplessPlayback: true,
                           errorBuilder: (_, __, ___) => _placeholder(cs),
                         )
                       : _placeholder(cs),

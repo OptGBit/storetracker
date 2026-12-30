@@ -1,6 +1,6 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
 import '../data/app_database.dart';
@@ -60,11 +60,29 @@ class VisualMatcherService {
 
   Future<void> initialize() => _initFuture ??= _embedder.load(_tfliteAsset);
 
+  /// Top-level isolate worker for off-main-thread image decode + local descriptor.
+  static Float32List _computeLocalDescriptorFromBytes(Uint8List imageBytes) {
+    final img.Image? decoded;
+    try {
+      decoded = img.decodeImage(imageBytes);
+    } catch (_) {
+      throw const FormatException('Could not decode product image');
+    }
+    if (decoded == null) {
+      throw const FormatException('Could not decode product image');
+    }
+    return extractLocalDescriptor(img.bakeOrientation(decoded));
+  }
+
   /// Extracts an L2-normalized embedding vector from raw encoded image bytes.
   Future<Float32List> extractEmbeddingBytes(Uint8List imageBytes) async {
     await initialize();
     if (imageBytes.isEmpty) {
       throw const FormatException('Could not decode product image');
+    }
+    if (!_embedder.isLoaded) {
+      // Offload decode + descriptor computation from the UI thread for smooth frames on older phones.
+      return compute(_computeLocalDescriptorFromBytes, imageBytes);
     }
     final img.Image? decoded;
     try {

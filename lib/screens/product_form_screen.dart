@@ -418,6 +418,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               ? Image.memory(
                                   _photoBytes!,
                                   fit: BoxFit.cover,
+                                  cacheWidth: 720,
+                                  gaplessPlayback: true,
                                   errorBuilder: (_, __, ___) => Center(
                                     child: Icon(
                                       Icons.broken_image_outlined,

@@ -462,39 +462,46 @@ class InventoryListScreenState extends State<InventoryListScreen> {
                         )
                       : RefreshIndicator(
                           onRefresh: refresh,
-                          child: ListView(
+                          child: ListView.separated(
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                            children: [
-                              Card(
-                                clipBehavior: Clip.antiAlias,
-                                child: Column(
-                                  children: [
-                                    for (var i = 0; i < sorted.length; i++) ...[
-                                      if (i > 0) const Divider(height: 1),
-                                      _ProductTile(
-                                        product: sorted[i],
-                                        photoBytes: _photoBytes[sorted[i].id],
-                                        formattedPrice: AppSettingsService
-                                            .instance
-                                            .formatCurrency(
-                                                sorted[i].retailPrice),
-                                        onTap: () async {
-                                          await Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  ProductDetailScreen(
-                                                productId: sorted[i].id!,
-                                              ),
-                                            ),
-                                          );
-                                          await refresh();
-                                        },
-                                      ),
-                                    ],
-                                  ],
+                            itemCount: sorted.length,
+                            separatorBuilder: (_, __) =>
+                                const Divider(height: 1, indent: 76),
+                            itemBuilder: (context, i) {
+                              final item = sorted[i];
+                              final isFirst = i == 0;
+                              final isLast = i == sorted.length - 1;
+                              return Material(
+                                color: cs.surfaceContainerLow,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.vertical(
+                                    top: isFirst
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                    bottom: isLast
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                clipBehavior: Clip.antiAlias,
+                                child: _ProductTile(
+                                  product: item,
+                                  photoBytes: _photoBytes[item.id],
+                                  formattedPrice: AppSettingsService.instance
+                                      .formatCurrency(item.retailPrice),
+                                  onTap: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ProductDetailScreen(
+                                          productId: item.id!,
+                                        ),
+                                      ),
+                                    );
+                                    await refresh();
+                                  },
+                                ),
+                              );
+                            },
                           ),
                         ),
         ),
@@ -561,6 +568,9 @@ class _ProductTile extends StatelessWidget {
               ? Image.memory(
                   photoBytes!,
                   fit: BoxFit.cover,
+                  cacheWidth: 144,
+                  cacheHeight: 144,
+                  gaplessPlayback: true,
                   errorBuilder: (_, __, ___) => placeholder(),
                 )
               : placeholder(),

@@ -4,6 +4,14 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.4.0] - 2026-12-30
+
+### Improved (Performance for Older / Low-RAM Phones)
+- **Lazy Virtualized Inventory List:** Replaced eager `ListView` + `Column` row rendering in `InventoryListScreen` with `ListView.separated` so scrolling stays smooth even with large catalogs on low-RAM devices.
+- **Downsampled Image Memory Decoding (`cacheWidth` / `cacheHeight`):** Added `cacheWidth`/`cacheHeight` and `gaplessPlayback: true` to all `Image.memory` widgets across Inventory thumbnails (`144×144`), Visual Match thumbnails (`204×204`), Quick Count & Form previews (`720px`), and Product Detail hero (`960px`) to drastically cut RAM/GPU bitmap overhead.
+- **Non-Blocking Instant Cold Start:** Moved `VisualMatcherService.initialize()` out of the blocking pre-`runApp()` startup path in `main.dart` so older CPUs render the first screen immediately.
+- **Off-Main-Thread Visual Matching:** Moved pure-Dart image decoding, EXIF orientation baking, and local descriptor extraction into a background isolate via `compute()` so visual scanning never freezes the UI thread.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added
