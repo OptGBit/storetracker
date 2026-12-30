@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Android Release APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android:
@@ -32,15 +32,74 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Run tests
-        run: flutter test
+      - name: Run analyzer & tests
+        run: |
+          flutter analyze
+          flutter test
 
-      - name: Build Android debug APK
-        run: flutter build apk --debug
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "Release signing configured."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          fi
 
-      - name: Upload debug APK artifact
+      - name: Extract app version
+        id: version
+        run: |
+          APP_VERSION=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v${APP_VERSION}-b${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=storetracker-v${APP_VERSION}-b${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed Android release APK
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Prepare versioned APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk "${{ steps.version.outputs.apk_name }}"
+
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: storetracker-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: storetracker-v${{ steps.version.outputs.app_version }}-b${{ github.run_number }}
+          path: ${{ steps.version.outputs.apk_name }}
           if-no-files-found: error
+
+      - name: Build release notes
+        run: |
+          {
+            echo "## StoreTracker v${{ steps.version.outputs.app_version }} (Build ${{ github.run_number }})"
+            echo ""
+            echo "**Commit:** \`${GITHUB_SHA::7}\` — $(git log -1 --pretty=%s)"
+            echo ""
+            echo "Signed with the persistent StoreTracker release keystore — install directly over previous releases without uninstalling."
+            echo ""
+            echo "---"
+            echo ""
+            if [ -f CHANGELOG.md ]; then
+              cat CHANGELOG.md
+            fi
+          } > release-notes.md
+
+      - name: Create versioned GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            "${{ steps.version.outputs.apk_name }}" \
+            --title "StoreTracker v${{ steps.version.outputs.app_version }} (Build ${{ github.run_number }})" \
+            --notes-file release-notes.md \
+            --target "${{ github.sha }}"

@@ -2,6 +2,16 @@
 
 All notable changes to **StoreTracker** are documented in this file.
 
+## [1.2.0] - 2026-12-30
+
+### Added
+- **Persistent Android Release Signing:** Configured `android/app/build.gradle.kts` to sign release builds using a persistent keystore via `android/key.properties` (and GitHub Actions secrets in CI) so future APKs install directly over existing installations without uninstalling or losing local data.
+- **Automated Versioned GitHub Releases & Changelogs:** Updated `.github/workflows/android-apk.yml` to run `flutter analyze` and `flutter test`, build a smaller signed release APK with an auto-incrementing `--build-number`, and automatically publish a versioned GitHub Release (`v<version>-b<build>`) attaching the renamed signed APK and full changelog notes on every push to `main`.
+
+### Fixed
+- **Flutter 3.50 `material_ui` Migration & Zero Analyzer Issues:** Migrated to Flutter 3.50's `material_ui: ^1.1.0` package (`flutter analyze`: `No issues found!`).
+- **Deterministic Web Transaction & Scan Sorting:** Added an `id` descending tie-breaker to `getTransactions` and `getRecentScans` in `app_database_web.dart` to prevent same-millisecond ordering flakes on fast Linux runners.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
