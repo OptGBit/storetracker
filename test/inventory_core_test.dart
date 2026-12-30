@@ -11,6 +11,7 @@ import 'package:storetracker/models/models.dart';
 import 'package:storetracker/services/app_settings_service.dart';
 import 'package:storetracker/services/backup_export_service.dart';
 import 'package:storetracker/services/backup_web.dart' as web_backup;
+import 'package:storetracker/services/local_sync_merge.dart';
 import 'package:storetracker/services/visual_matcher_service.dart';
 import 'package:storetracker/utils/friendly_error.dart';
 
@@ -428,6 +429,93 @@ void main() {
         () => settings.setCurrencyCode('INVALID'),
         throwsArgumentError,
       );
+    });
+  });
+
+  group('Local Wi-Fi sync merge', () {
+    test('adds new products, updates only when remote is newer, and keeps local newer edits', () {
+      final t1 = DateTime.utc(2026, 12, 30, 10, 0);
+      final t2 = DateTime.utc(2026, 12, 30, 11, 0);
+      final t0 = DateTime.utc(2026, 12, 30, 9, 0);
+
+      final localProducts = [
+        Product(
+          id: 1,
+          name: 'Rice 5kg',
+          sku: 'RICE-5',
+          categoryId: 1,
+          categoryName: 'Food & Beverage',
+          quantity: 10,
+          retailPrice: 10.0,
+          photoFilename: 'local_photo.jpg',
+          createdAt: t1,
+          updatedAt: t1,
+        ),
+        Product(
+          id: 2,
+          name: 'Lamp',
+          sku: 'LAMP-1',
+          quantity: 5,
+          retailPrice: 25.0,
+          createdAt: t2,
+          updatedAt: t2,
+        ),
+      ];
+
+      final payload = buildSyncPayload(
+        categories: const [Category(id: 99, name: 'Beverages')],
+        products: [
+          // Newer price edit from Device 1 -> should update local id 1 and keep local photo.
+          Product(
+            id: 50,
+            name: 'Rice 5kg',
+            sku: 'RICE-5',
+            categoryId: 99,
+            categoryName: 'Food & Beverage',
+            quantity: 8,
+            retailPrice: 12.5,
+            createdAt: t1,
+            updatedAt: t2,
+          ),
+          // Older edit from Device 1 -> should be skipped.
+          Product(
+            id: 51,
+            name: 'Lamp Old',
+            sku: 'LAMP-1',
+            quantity: 1,
+            retailPrice: 19.0,
+            createdAt: t0,
+            updatedAt: t0,
+          ),
+          // Brand new item on Device 1 -> should be inserted.
+          Product(
+            id: 52,
+            name: 'Green Tea',
+            sku: 'TEA-1',
+            categoryId: 99,
+            categoryName: 'Beverages',
+            quantity: 20,
+            retailPrice: 3.5,
+            createdAt: t2,
+            updatedAt: t2,
+          ),
+        ],
+        exportedAt: t2,
+      );
+
+      final plan = planSyncMerge(
+        payload: Map<String, dynamic>.from(payload),
+        localProducts: localProducts,
+      );
+
+      expect(plan.categoryNames, contains('Beverages'));
+      expect(plan.toInsert.length, 1);
+      expect(plan.toInsert.first['sku'], 'TEA-1');
+      expect(plan.toUpdate.length, 1);
+      expect(plan.toUpdate.first.localId, 1);
+      expect(plan.toUpdate.first.incoming['retail_price'], 12.5);
+      expect(plan.toUpdate.first.existingPhoto, 'local_photo.jpg');
+      expect(plan.skipped, 1);
     });
   });
 }

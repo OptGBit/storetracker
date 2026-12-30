@@ -2,6 +2,18 @@
 
 All notable changes to **StoreTracker** are documented in this file.
 
+> **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
+
+## [1.3.0] - 2026-12-30
+
+### Added
+- **100% Offline Multi-Device Local Wi-Fi Sync (`Settings → Multi-Device Sync → Local Wi-Fi Sync`):** Host a PIN-protected local HTTP sync server directly on Device 1 (no internet or cloud server required) and sync bidirectionally from Device 2 over the same Wi-Fi network or phone hotspot.
+  - Supports **Sync Now**, **Scan Pairing Code**, and optional **Auto-Sync Every 15 Seconds**.
+  - Last-Write-Wins merge by SKU (`updated_at`) keeps product prices, names, categories, stock levels, locations, expiration dates, and notes synchronized without ID collisions or destructive overwrites.
+  - Protected by a random 6-digit pairing PIN (`X-Sync-Pin` header) and bounded request size (10 MB max).
+- **Android Local Network Permissions:** Added `INTERNET`, `ACCESS_NETWORK_STATE`, and `usesCleartextTraffic="true"` to `android/app/src/main/AndroidManifest.xml` for local LAN HTTP syncing in release builds.
+- **Sync Merge Unit Tests:** Added tests for `buildSyncPayload` and `planSyncMerge` (new item insertion, newer-timestamp price updates, stale-timestamp protection, and category syncing).
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

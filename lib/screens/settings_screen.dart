@@ -5,6 +5,7 @@ import '../services/app_settings_service.dart';
 import '../services/backup_export_service.dart';
 import '../services/visual_matcher_service.dart';
 import '../utils/friendly_error.dart';
+import 'local_sync_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onDataRestored;
@@ -247,6 +248,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: const Text('Change PIN'),
               ),
             ),
+          const SizedBox(height: 20),
+          Text('Multi-Device Sync',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.devices_rounded),
+              title: const Text('Local Wi-Fi Sync'),
+              subtitle: const Text(
+                'Connect two devices on the same Wi-Fi or hotspot to sync products, prices, and stock offline',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => LocalSyncScreen(
+                      onDataSynced: widget.onDataRestored,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
           const SizedBox(height: 20),
           Text('Export & Local Backup',
               style: Theme.of(context).textTheme.titleMedium),
