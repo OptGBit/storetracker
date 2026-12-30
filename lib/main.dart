@@ -170,7 +170,7 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
 
   @override
   Widget build(BuildContext context) {
-    const titles = ['Dashboard', 'Inventory', 'Settings'];
+    const titles = ['Dashboard', 'Inventory', 'Calculator', 'Settings'];
     final content = IndexedStack(
       key: _shellStackKey,
       index: _tabIndex,
@@ -184,6 +184,7 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
           },
         ),
         InventoryListScreen(key: _inventoryKey),
+        const CalculatorScreen(showAppBar: false),
         SettingsScreen(onDataRestored: _refreshAll),
       ],
     );
@@ -195,18 +196,7 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
           appBar: AppBar(
             title: Text(titles[_tabIndex]),
             actions: [
-              IconButton(
-                tooltip: 'Calculator',
-                icon: const Icon(Icons.calculate_outlined),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const CalculatorScreen(),
-                    ),
-                  );
-                },
-              ),
-              if (_tabIndex != 2)
+              if (_tabIndex == 0 || _tabIndex == 1)
                 IconButton(
                   tooltip: 'Add product',
                   icon: const Icon(Icons.add),
@@ -233,6 +223,11 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
                           label: Text('Inventory'),
                         ),
                         NavigationRailDestination(
+                          icon: Icon(Icons.calculate_outlined),
+                          selectedIcon: Icon(Icons.calculate),
+                          label: Text('Calculator'),
+                        ),
+                        NavigationRailDestination(
                           icon: Icon(Icons.settings_outlined),
                           selectedIcon: Icon(Icons.settings),
                           label: Text('Settings'),
@@ -244,13 +239,13 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
                   ],
                 )
               : content,
-          floatingActionButton: _tabIndex == 2
-              ? null
-              : FloatingActionButton.extended(
+          floatingActionButton: (_tabIndex == 0 || _tabIndex == 1)
+              ? FloatingActionButton.extended(
                   onPressed: _openScanner,
                   icon: const Icon(Icons.qr_code_scanner),
                   label: const Text('Scan'),
-                ),
+                )
+              : null,
           bottomNavigationBar: isWide
               ? null
               : NavigationBar(
@@ -266,6 +261,11 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
                       icon: Icon(Icons.inventory_2_outlined),
                       selectedIcon: Icon(Icons.inventory_2),
                       label: 'Inventory',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.calculate_outlined),
+                      selectedIcon: Icon(Icons.calculate),
+                      label: 'Calculator',
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.settings_outlined),

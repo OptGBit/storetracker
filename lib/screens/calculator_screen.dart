@@ -139,7 +139,9 @@ class CalculatorEngine {
 }
 
 class CalculatorScreen extends StatefulWidget {
-  const CalculatorScreen({super.key});
+  final bool showAppBar;
+
+  const CalculatorScreen({super.key, this.showAppBar = true});
 
   @override
   State<CalculatorScreen> createState() => _CalculatorScreenState();
@@ -156,118 +158,120 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final symbol = AppSettingsService.instance.currencySymbol.trim();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Calculator')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              children: [
-                Expanded(
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 16,
-                    ),
-                    alignment: Alignment.bottomRight,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (_engine.expression.isNotEmpty)
-                          Text(
-                            _engine.expression,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                        const SizedBox(height: 8),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            _engine.hasError
-                                ? _engine.display
-                                : '$symbol ${_engine.display}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .displayMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: _engine.hasError
-                                      ? cs.error
-                                      : cs.onSurface,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                        ),
-                      ],
-                    ),
+    final body = SafeArea(
+      top: widget.showAppBar,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            children: [
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 16,
                   ),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.all(12),
+                  alignment: Alignment.bottomRight,
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _row([
-                        _btn('C', () => _press(_engine.clear),
-                            bg: cs.errorContainer, fg: cs.onErrorContainer),
-                        _btn('⌫', () => _press(_engine.backspace),
-                            bg: cs.surfaceContainerHighest),
-                        _btn('%', () => _press(_engine.percent),
-                            bg: cs.surfaceContainerHighest),
-                        _btn('÷', () => _press(() => _engine.inputOperator('÷')),
-                            bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                      ]),
-                      _row([
-                        _btn('7', () => _press(() => _engine.inputDigit('7'))),
-                        _btn('8', () => _press(() => _engine.inputDigit('8'))),
-                        _btn('9', () => _press(() => _engine.inputDigit('9'))),
-                        _btn('×', () => _press(() => _engine.inputOperator('×')),
-                            bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                      ]),
-                      _row([
-                        _btn('4', () => _press(() => _engine.inputDigit('4'))),
-                        _btn('5', () => _press(() => _engine.inputDigit('5'))),
-                        _btn('6', () => _press(() => _engine.inputDigit('6'))),
-                        _btn('−', () => _press(() => _engine.inputOperator('−')),
-                            bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                      ]),
-                      _row([
-                        _btn('1', () => _press(() => _engine.inputDigit('1'))),
-                        _btn('2', () => _press(() => _engine.inputDigit('2'))),
-                        _btn('3', () => _press(() => _engine.inputDigit('3'))),
-                        _btn('+', () => _press(() => _engine.inputOperator('+')),
-                            bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                      ]),
-                      _row([
-                        _btn('±', () => _press(_engine.toggleSign)),
-                        _btn('0', () => _press(() => _engine.inputDigit('0'))),
-                        _btn('.', () => _press(() => _engine.inputDigit('.'))),
-                        _btn('=', () => _press(_engine.equals),
-                            bg: cs.primary, fg: cs.onPrimary),
-                      ]),
+                      if (_engine.expression.isNotEmpty)
+                        Text(
+                          _engine.expression,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                      const SizedBox(height: 8),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          _engine.hasError
+                              ? _engine.display
+                              : '$symbol ${_engine.display}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .displayMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color:
+                                    _engine.hasError ? cs.error : cs.onSurface,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    _row([
+                      _btn('C', () => _press(_engine.clear),
+                          bg: cs.errorContainer, fg: cs.onErrorContainer),
+                      _btn('⌫', () => _press(_engine.backspace),
+                          bg: cs.surfaceContainerHighest),
+                      _btn('%', () => _press(_engine.percent),
+                          bg: cs.surfaceContainerHighest),
+                      _btn('÷', () => _press(() => _engine.inputOperator('÷')),
+                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
+                    ]),
+                    _row([
+                      _btn('7', () => _press(() => _engine.inputDigit('7'))),
+                      _btn('8', () => _press(() => _engine.inputDigit('8'))),
+                      _btn('9', () => _press(() => _engine.inputDigit('9'))),
+                      _btn('×', () => _press(() => _engine.inputOperator('×')),
+                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
+                    ]),
+                    _row([
+                      _btn('4', () => _press(() => _engine.inputDigit('4'))),
+                      _btn('5', () => _press(() => _engine.inputDigit('5'))),
+                      _btn('6', () => _press(() => _engine.inputDigit('6'))),
+                      _btn('−', () => _press(() => _engine.inputOperator('−')),
+                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
+                    ]),
+                    _row([
+                      _btn('1', () => _press(() => _engine.inputDigit('1'))),
+                      _btn('2', () => _press(() => _engine.inputDigit('2'))),
+                      _btn('3', () => _press(() => _engine.inputDigit('3'))),
+                      _btn('+', () => _press(() => _engine.inputOperator('+')),
+                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
+                    ]),
+                    _row([
+                      _btn('±', () => _press(_engine.toggleSign)),
+                      _btn('0', () => _press(() => _engine.inputDigit('0'))),
+                      _btn('.', () => _press(() => _engine.inputDigit('.'))),
+                      _btn('=', () => _press(_engine.equals),
+                          bg: cs.primary, fg: cs.onPrimary),
+                    ]),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
+    );
+    if (!widget.showAppBar) return body;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Calculator')),
+      body: body,
     );
   }
 

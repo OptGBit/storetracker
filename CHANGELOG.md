@@ -4,6 +4,11 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.5.1] - 2026-12-30
+
+### Fixed / Improved
+- **Calculator in Main Navigation Bar:** Moved **Calculator** directly into the primary bottom navigation bar and side `NavigationRail` (**Dashboard** | **Inventory** | **Calculator** | **Settings**) so it is big, labeled, and easy to find for older users; removed the small AppBar icon and hid the `Scan` FAB on the Calculator tab so the keypad is completely unobstructed.
+
 ## [1.5.0] - 2026-12-30
 
 ### Added
