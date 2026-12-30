@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.1] - 2026-12-30
+
+### Polished (UX Critique Refinements)
+- **Shared Top Undo Popup (`top_undo_toast.dart`):** Extracted the compact, theme-matched floating top Undo popup and reused it across both **Calculator** (single-item remove AND **Clear All** checkout restore) and **Product Detail** (quick `-1` / `+1` stock adjustments).
+- **Clear All Undo Protection:** Tapping **Clear All** on the Calculator now restores the entire scanned items list if you tap **Undo** within 3 seconds.
+- **Plain-Language Local Sync Tip:** Simplified the sync helper text and added a Mobile Hotspot tip for Wi-Fi networks that block device-to-device connections.
+
 ## [1.11.0] - 2026-12-30
 
 ### Added

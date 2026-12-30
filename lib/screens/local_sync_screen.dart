@@ -438,8 +438,8 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Both devices must be connected to the same Wi-Fi network or phone hotspot. '
-                      'New products, edits, and photos (up to 512 KB each) merge automatically using the newest update timestamp.',
+                      'Keep both phones on the same Wi-Fi. When you sync, newer edits win automatically and product photos are shared too.\n'
+                      'Tip: If Wi-Fi won\'t connect, turn on Mobile Hotspot on one phone and connect the other to it.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),

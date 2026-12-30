@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/app_settings_service.dart';
 import '../theme/inventory_colors.dart';
 import '../utils/friendly_error.dart';
+import '../widgets/top_undo_toast.dart';
 import 'product_form_screen.dart';
 
 class ProductDetailScreen extends StatefulWidget {
@@ -29,6 +30,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   bool _adjusting = false;
   String? _error;
   ScaffoldMessengerState? _messenger;
+  VoidCallback? _dismissUndoToast;
 
   @override
   void initState() {
@@ -44,6 +46,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   @override
   void dispose() {
+    _dismissUndoToast?.call();
     _messenger?.hideCurrentSnackBar();
     super.dispose();
   }
@@ -97,22 +100,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       final appliedDelta = updated.quantity - beforeQty;
       await _load();
       if (mounted && showUndo && appliedDelta != 0) {
-        final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
-        messenger?.hideCurrentSnackBar();
-        messenger?.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Stock adjusted (${appliedDelta > 0 ? '+$appliedDelta' : '$appliedDelta'})',
-            ),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () {
-                if (!mounted) return;
-                _quickAdjust(-appliedDelta, showUndo: false);
-              },
-            ),
-          ),
+        _dismissUndoToast?.call();
+        _dismissUndoToast = showTopUndoToast(
+          context: context,
+          icon: Icons.swap_vert_rounded,
+          message:
+              'Stock ${appliedDelta > 0 ? '+$appliedDelta' : '$appliedDelta'}',
+          onUndo: () {
+            if (!mounted) return;
+            _quickAdjust(-appliedDelta, showUndo: false);
+          },
         );
       }
     } catch (e) {

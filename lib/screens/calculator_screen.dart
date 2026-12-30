@@ -1,9 +1,8 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_settings_service.dart';
 import '../services/scan_cart_service.dart';
+import '../widgets/top_undo_toast.dart';
 import 'scanner_screen.dart';
 
 /// Pure-Dart stateful calculator engine (also unit-tested).
@@ -154,91 +153,22 @@ class CalculatorScreen extends StatefulWidget {
 class _CalculatorScreenState extends State<CalculatorScreen> {
   final _engine = CalculatorEngine();
   bool _manualMode = false;
-  OverlayEntry? _undoOverlay;
-  Timer? _undoTimer;
+  VoidCallback? _dismissToast;
 
   @override
   void dispose() {
-    _dismissUndoToast();
+    _dismissToast?.call();
     super.dispose();
   }
 
-  void _dismissUndoToast() {
-    _undoTimer?.cancel();
-    _undoTimer = null;
-    _undoOverlay?.remove();
-    _undoOverlay = null;
-  }
-
   void _showTopUndoToast(ScannedCartItem removed) {
-    _dismissUndoToast();
-    final overlay = Overlay.maybeOf(context);
-    if (overlay == null) return;
-
-    final entry = OverlayEntry(
-      builder: (ctx) {
-        final cs = Theme.of(ctx).colorScheme;
-        return Positioned(
-          top: MediaQuery.of(ctx).padding.top + 12,
-          left: 16,
-          right: 16,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Material(
-                color: cs.surfaceContainerHigh,
-                elevation: 4,
-                shadowColor: Colors.black.withValues(alpha: 0.25),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(color: cs.outlineVariant),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.delete_outline,
-                        size: 18,
-                        color: cs.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Removed ${removed.name}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
-                                color: cs.onSurface,
-                              ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        onPressed: () {
-                          ScanCartService.instance.restoreItem(removed);
-                          _dismissUndoToast();
-                        },
-                        child: const Text('Undo'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+    _dismissToast?.call();
+    _dismissToast = showTopUndoToast(
+      context: context,
+      icon: Icons.delete_outline,
+      message: 'Removed ${removed.name}',
+      onUndo: () => ScanCartService.instance.restoreItem(removed),
     );
-
-    _undoOverlay = entry;
-    overlay.insert(entry);
-    _undoTimer = Timer(const Duration(seconds: 3), _dismissUndoToast);
   }
 
   void _press(VoidCallback action, {bool seedFromCart = false}) {
@@ -257,17 +187,26 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   }
 
   void _clearAll() {
+    final clearedItems = List<ScannedCartItem>.from(ScanCartService.instance.items);
     ScanCartService.instance.clearAll();
     setState(() {
       _engine.clear();
       _manualMode = false;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Cleared scanned items and reset total to 0.00'),
-        duration: Duration(seconds: 2),
-      ),
-    );
+    if (clearedItems.isNotEmpty) {
+      _dismissToast?.call();
+      _dismissToast = showTopUndoToast(
+        context: context,
+        icon: Icons.delete_sweep_outlined,
+        message:
+            'Cleared ${clearedItems.length} item${clearedItems.length == 1 ? '' : 's'}',
+        onUndo: () {
+          for (final item in clearedItems) {
+            ScanCartService.instance.restoreItem(item);
+          }
+        },
+      );
+    }
   }
 
   Future<void> _openScannerForCalc() async {
