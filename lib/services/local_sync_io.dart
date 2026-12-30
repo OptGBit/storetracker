@@ -13,7 +13,14 @@ class LocalSyncService extends ChangeNotifier {
   static final LocalSyncService instance = LocalSyncService._();
 
   static const int defaultPort = 8765;
-  static const int _maxPayloadBytes = 10 * 1024 * 1024;
+  static const int _maxPayloadBytes = 25 * 1024 * 1024;
+
+  bool _syncPhotos = true;
+  bool get syncPhotos => _syncPhotos;
+  void setSyncPhotos(bool enabled) {
+    _syncPhotos = enabled;
+    notifyListeners();
+  }
 
   HttpServer? _server;
   Timer? _autoSyncTimer;
@@ -127,7 +134,8 @@ class LocalSyncService extends ChangeNotifier {
           final incoming =
               jsonDecode(utf8.decode(bodyBytes)) as Map<String, dynamic>;
           final stats = await mergeSyncPayloadIntoDb(incoming);
-          final responsePayload = await exportDbSyncPayload();
+          final responsePayload =
+              await exportDbSyncPayload(includePhotos: _syncPhotos);
 
           _hostSyncCount++;
           _lastSyncedAt = DateTime.now();
@@ -214,7 +222,8 @@ class LocalSyncService extends ChangeNotifier {
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
-      final localPayload = await exportDbSyncPayload();
+      final localPayload =
+          await exportDbSyncPayload(includePhotos: _syncPhotos);
       final req = await client.postUrl(uri);
       req.headers.contentType = ContentType.json;
       req.headers.set('x-sync-pin', cleanPin);

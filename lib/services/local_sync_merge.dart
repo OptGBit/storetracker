@@ -1,28 +1,34 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import '../data/app_database.dart';
 import '../models/models.dart';
 
 class SyncMergeStats {
   final int added;
   final int updated;
+  final int photosSynced;
   final int skipped;
 
   const SyncMergeStats({
     required this.added,
     required this.updated,
+    this.photosSynced = 0,
     required this.skipped,
   });
 
-  int get totalChanged => added + updated;
+  int get totalChanged => added + updated + photosSynced;
 
   @override
   String toString() =>
-      'added: $added, updated: $updated, unchanged: $skipped';
+      'added: $added, updated: $updated, photos: $photosSynced, unchanged: $skipped';
 }
 
 /// Builds a portable JSON snapshot of categories & products keyed by name/SKU.
 Map<String, Object?> buildSyncPayload({
   required List<Category> categories,
   required List<Product> products,
+  Map<String, Map<String, String>>? photos,
   DateTime? exportedAt,
 }) {
   final categoryNames = <int, String>{
@@ -31,9 +37,10 @@ Map<String, Object?> buildSyncPayload({
   };
 
   return {
-    'version': 1,
+    'version': 2,
     'exportedAt': (exportedAt ?? DateTime.now()).toUtc().toIso8601String(),
-    'categories': categories.map((c) => c.name.trim()).where((n) => n.isNotEmpty).toList(),
+    'categories':
+        categories.map((c) => c.name.trim()).where((n) => n.isNotEmpty).toList(),
     'products': products.map((p) {
       final map = Map<String, Object?>.from(p.toMap());
       map.remove('id');
@@ -43,6 +50,7 @@ Map<String, Object?> buildSyncPayload({
           (p.categoryId != null ? categoryNames[p.categoryId] : null);
       return map;
     }).toList(),
+    if (photos != null && photos.isNotEmpty) 'photos': photos,
   };
 }
 
@@ -128,6 +136,27 @@ Future<SyncMergeStats> mergeSyncPayloadIntoDb(
   final localProducts = await db.getProducts();
   final plan = planSyncMerge(payload: payload, localProducts: localProducts);
 
+  final rawPhotos = payload['photos'] is Map
+      ? Map<String, dynamic>.from(payload['photos'] as Map)
+      : const <String, dynamic>{};
+
+  Future<String?> saveIncomingPhoto(String sku) async {
+    final entry = rawPhotos[sku] ?? rawPhotos[sku.toLowerCase()];
+    if (entry is! Map) return null;
+    final b64 = entry['b64'];
+    if (b64 is! String || b64.isEmpty) return null;
+    final ext = (entry['ext'] is String && (entry['ext'] as String).isNotEmpty)
+        ? entry['ext'] as String
+        : '.jpg';
+    try {
+      final bytes = Uint8List.fromList(base64Decode(b64));
+      if (bytes.isEmpty) return null;
+      return await db.saveProductPhotoBytes(bytes, ext: ext);
+    } catch (_) {
+      return null;
+    }
+  }
+
   final categoryIds = <String, int>{};
   Future<int?> resolveCategoryId(String? name) async {
     final trimmed = name?.trim() ?? '';
@@ -145,48 +174,112 @@ Future<SyncMergeStats> mergeSyncPayloadIntoDb(
 
   var added = 0;
   var updated = 0;
+  var photosSynced = 0;
   var skipped = plan.skipped;
 
+  final updatedIds = <int>{};
+
   for (final map in plan.toInsert) {
+    String? savedPhoto;
     try {
+      final sku = (map['sku'] as String?)?.trim() ?? '';
+      savedPhoto = await saveIncomingPhoto(sku);
       final catId = await resolveCategoryId(map['category_name'] as String?);
       final product = Product.fromMap({
         ...map,
         'id': null,
         'category_id': catId,
-        'photo_filename': null,
+        'photo_filename': savedPhoto,
       });
       await db.insertProduct(product);
       added++;
+      if (savedPhoto != null) photosSynced++;
     } catch (_) {
+      if (savedPhoto != null) await db.deletePhotoFile(savedPhoto);
       skipped++;
     }
   }
 
   for (final entry in plan.toUpdate) {
+    String? savedPhoto;
     try {
+      final sku = (entry.incoming['sku'] as String?)?.trim() ?? '';
+      savedPhoto = await saveIncomingPhoto(sku);
       final catId =
           await resolveCategoryId(entry.incoming['category_name'] as String?);
       final product = Product.fromMap({
         ...entry.incoming,
         'id': entry.localId,
         'category_id': catId,
-        'photo_filename': entry.existingPhoto,
+        'photo_filename': savedPhoto ?? entry.existingPhoto,
       });
       await db.updateProduct(product);
       updated++;
+      updatedIds.add(entry.localId);
+      if (savedPhoto != null) photosSynced++;
     } catch (_) {
+      if (savedPhoto != null) await db.deletePhotoFile(savedPhoto);
       skipped++;
     }
   }
 
-  return SyncMergeStats(added: added, updated: updated, skipped: skipped);
+  // Backfill photos for existing products that don't have a photo locally yet.
+  if (rawPhotos.isNotEmpty) {
+    for (final local in localProducts) {
+      if (local.id == null ||
+          updatedIds.contains(local.id) ||
+          (local.photoFilename != null && local.photoFilename!.isNotEmpty)) {
+        continue;
+      }
+      final savedPhoto = await saveIncomingPhoto(local.sku);
+      if (savedPhoto == null) continue;
+      try {
+        await db.updateProduct(local.copyWith(photoFilename: savedPhoto));
+        photosSynced++;
+      } catch (_) {
+        await db.deletePhotoFile(savedPhoto);
+      }
+    }
+  }
+
+  return SyncMergeStats(
+    added: added,
+    updated: updated,
+    photosSynced: photosSynced,
+    skipped: skipped,
+  );
 }
 
+const int _maxSyncPhotoBytes = 512 * 1024;
+
 /// Builds the full local sync snapshot from [AppDatabase].
-Future<Map<String, Object?>> exportDbSyncPayload() async {
+Future<Map<String, Object?>> exportDbSyncPayload({
+  bool includePhotos = true,
+}) async {
   final db = AppDatabase.instance;
   final categories = await db.getCategories();
   final products = await db.getProducts();
-  return buildSyncPayload(categories: categories, products: products);
+  Map<String, Map<String, String>>? photos;
+  if (includePhotos) {
+    photos = <String, Map<String, String>>{};
+    for (final p in products) {
+      final fname = p.photoFilename;
+      if (fname == null || fname.isEmpty) continue;
+      final bytes = await db.readProductPhotoBytes(fname);
+      if (bytes == null || bytes.isEmpty || bytes.length > _maxSyncPhotoBytes) {
+        continue;
+      }
+      final dotIdx = fname.lastIndexOf('.');
+      final ext = dotIdx >= 0 ? fname.substring(dotIdx).toLowerCase() : '.jpg';
+      photos[p.sku.trim()] = {
+        'ext': ext,
+        'b64': base64Encode(bytes),
+      };
+    }
+  }
+  return buildSyncPayload(
+    categories: categories,
+    products: products,
+    photos: photos,
+  );
 }

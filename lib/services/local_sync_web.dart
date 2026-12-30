@@ -9,6 +9,8 @@ class LocalSyncService extends ChangeNotifier {
   static const int defaultPort = 8765;
 
   bool get isSupported => false;
+  bool get syncPhotos => true;
+  void setSyncPhotos(bool enabled) {}
   bool get isHosting => false;
   bool get isAutoSyncEnabled => false;
   bool get isSyncing => false;

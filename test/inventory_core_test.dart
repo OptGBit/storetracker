@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:storetracker/data/app_database.dart';
 import 'package:storetracker/data/app_database_web.dart' as web_db;
 import 'package:storetracker/models/models.dart';
+import 'package:storetracker/screens/calculator_screen.dart';
 import 'package:storetracker/services/app_settings_service.dart';
 import 'package:storetracker/services/backup_export_service.dart';
 import 'package:storetracker/services/backup_web.dart' as web_backup;
@@ -516,6 +517,48 @@ void main() {
       expect(plan.toUpdate.first.incoming['retail_price'], 12.5);
       expect(plan.toUpdate.first.existingPhoto, 'local_photo.jpg');
       expect(plan.skipped, 1);
+
+      // Verify optional photo payload serialization.
+      final withPhotos = buildSyncPayload(
+        categories: const [],
+        products: localProducts,
+        photos: {
+          'RICE-5': {'ext': '.jpg', 'b64': base64Encode([1, 2, 3])},
+        },
+        exportedAt: t2,
+      );
+      expect(withPhotos['photos'], isA<Map>());
+      expect((withPhotos['photos'] as Map)['RICE-5'], isNotNull);
+    });
+  });
+
+  group('CalculatorEngine', () {
+    test('handles arithmetic, percent, decimals, and divide-by-zero safely', () {
+      final calc = CalculatorEngine();
+      calc.inputDigit('1');
+      calc.inputDigit('2');
+      calc.inputDigit('.');
+      calc.inputDigit('5');
+      calc.inputOperator('×');
+      calc.inputDigit('4');
+      calc.equals();
+      expect(calc.display, '50');
+
+      calc.inputOperator('+');
+      calc.inputDigit('1');
+      calc.inputDigit('0');
+      calc.percent(); // 10% of 50 = 5
+      calc.equals();
+      expect(calc.display, '55');
+
+      calc.inputOperator('÷');
+      calc.inputDigit('0');
+      calc.equals();
+      expect(calc.hasError, isTrue);
+
+      calc.clear();
+      expect(calc.hasError, isFalse);
+      expect(calc.display, '0');
     });
   });
 }

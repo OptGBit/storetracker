@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'screens/calculator_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/inventory_list_screen.dart';
 import 'screens/pin_lock_screen.dart';
@@ -194,6 +195,17 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
           appBar: AppBar(
             title: Text(titles[_tabIndex]),
             actions: [
+              IconButton(
+                tooltip: 'Calculator',
+                icon: const Icon(Icons.calculate_outlined),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const CalculatorScreen(),
+                    ),
+                  );
+                },
+              ),
               if (_tabIndex != 2)
                 IconButton(
                   tooltip: 'Add product',

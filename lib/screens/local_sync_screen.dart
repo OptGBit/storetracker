@@ -331,9 +331,20 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                    Card(
+                      child: SwitchListTile(
+                        title: const Text('Sync Product Photos'),
+                        subtitle: const Text(
+                          'Share product photos between devices over Wi-Fi (turn off for faster sync on older phones)',
+                        ),
+                        value: sync.syncPhotos,
+                        onChanged: sync.setSyncPhotos,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Text(
                       'Both devices must be connected to the same Wi-Fi network or phone hotspot. '
-                      'New products are added and edits are merged automatically using the newest update timestamp (photos stay local).',
+                      'New products, edits, and photos (up to 512 KB each) merge automatically using the newest update timestamp.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),

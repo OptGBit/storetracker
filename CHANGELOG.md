@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.5.0] - 2026-12-30
+
+### Added
+- **Photo Sync over Local Wi-Fi (`Settings → Local Wi-Fi Sync`):** Added a **Sync Product Photos** toggle (on by default) so product images sync bidirectionally between devices along with product details, prices, and stock (up to 512 KB per photo, 25 MB max payload, with automatic backfill for products missing a photo locally).
+- **Built-in Store Calculator:** Added a fast, one-handed Calculator screen (`Calculator` icon in the top bar) displaying the active currency symbol, live expression preview, percentage (`%`), sign toggle (`±`), backspace, and safe division-by-zero handling.
+- **Unit Tests:** Added `CalculatorEngine` and photo-payload sync tests (`14/14` tests passing).
+
 ## [1.4.0] - 2026-12-30
 
 ### Improved (Performance for Older / Low-RAM Phones)
