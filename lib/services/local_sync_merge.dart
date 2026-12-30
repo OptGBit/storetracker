@@ -4,6 +4,20 @@ import 'dart:typed_data';
 import '../data/app_database.dart';
 import '../models/models.dart';
 
+class ConnectedSyncDevice {
+  final String name;
+  final String address;
+  final DateTime lastSyncedAt;
+  final int syncCount;
+
+  const ConnectedSyncDevice({
+    required this.name,
+    required this.address,
+    required this.lastSyncedAt,
+    required this.syncCount,
+  });
+}
+
 class SyncMergeStats {
   final int added;
   final int updated;

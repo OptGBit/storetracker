@@ -20,6 +20,8 @@ class LocalSyncService extends ChangeNotifier {
   DateTime? get lastSyncedAt => null;
   String get lastMessage => 'Available on Android, iOS, and desktop apps';
   int get hostSyncCount => 0;
+  List<ConnectedSyncDevice> get connectedDevices => const [];
+  String get connectedHost => '';
   String get pairingCode => '';
 
   void setOnDataSynced(VoidCallback? callback) {}

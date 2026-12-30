@@ -247,6 +247,44 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
                                 ],
                               ),
                             ),
+                            const Divider(height: 1),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Connected Devices (${sync.connectedDevices.length})',
+                                    style: Theme.of(context).textTheme.titleSmall,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  if (sync.connectedDevices.isEmpty)
+                                    Text(
+                                      'Waiting for another device to sync...',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                    )
+                                  else
+                                    for (final dev in sync.connectedDevices)
+                                      ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        dense: true,
+                                        leading: Icon(
+                                          Icons.smartphone_rounded,
+                                          color: cs.primary,
+                                        ),
+                                        title: Text(dev.name),
+                                        subtitle: Text(
+                                          '${dev.address} • ${_timeFmt.format(dev.lastSyncedAt)} • ${dev.syncCount} sync${dev.syncCount == 1 ? '' : 's'}',
+                                        ),
+                                      ),
+                                ],
+                              ),
+                            ),
                           ],
                         ],
                       ),
@@ -326,6 +364,25 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
                               value: sync.isAutoSyncEnabled,
                               onChanged: _toggleAutoSync,
                             ),
+                            if (sync.connectedHost.isNotEmpty) ...[
+                              const Divider(height: 1),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                leading: Icon(
+                                  Icons.link_rounded,
+                                  color: cs.primary,
+                                ),
+                                title: Text(
+                                  'Connected to ${sync.connectedHost}',
+                                ),
+                                subtitle: Text(
+                                  sync.lastSyncedAt != null
+                                      ? 'Last synced ${_timeFmt.format(sync.lastSyncedAt!)}'
+                                      : 'Ready to sync',
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

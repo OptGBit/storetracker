@@ -51,6 +51,16 @@ class LocalSyncService extends ChangeNotifier {
   int _hostSyncCount = 0;
   int get hostSyncCount => _hostSyncCount;
 
+  final Map<String, ConnectedSyncDevice> _connectedDevices = {};
+  List<ConnectedSyncDevice> get connectedDevices {
+    final list = _connectedDevices.values.toList();
+    list.sort((a, b) => b.lastSyncedAt.compareTo(a.lastSyncedAt));
+    return list;
+  }
+
+  String _connectedHost = '';
+  String get connectedHost => _connectedHost;
+
   void setOnDataSynced(VoidCallback? callback) {
     _onDataSynced = callback;
   }
@@ -90,6 +100,7 @@ class LocalSyncService extends ChangeNotifier {
     _hostPin = pin;
     _hostAddresses = await _getLocalIpv4Addresses();
     _hostSyncCount = 0;
+    _connectedDevices.clear();
     _lastMessage = _hostAddresses.isEmpty
         ? 'Hosting on port $_port (connect to Wi-Fi or hotspot)'
         : 'Hosting at ${_hostAddresses.first}:$_port';
@@ -137,9 +148,22 @@ class LocalSyncService extends ChangeNotifier {
           final responsePayload =
               await exportDbSyncPayload(includePhotos: _syncPhotos);
 
+          final remoteAddr =
+              req.connectionInfo?.remoteAddress.address ?? 'Unknown IP';
+          final rawName = req.headers.value('x-device-name')?.trim() ?? '';
+          final deviceName = rawName.isNotEmpty ? rawName : remoteAddr;
+          final now = DateTime.now();
+          final prev = _connectedDevices[remoteAddr];
+          _connectedDevices[remoteAddr] = ConnectedSyncDevice(
+            name: deviceName,
+            address: remoteAddr,
+            lastSyncedAt: now,
+            syncCount: (prev?.syncCount ?? 0) + 1,
+          );
+
           _hostSyncCount++;
-          _lastSyncedAt = DateTime.now();
-          _lastMessage = 'Device synced (${stats.toString()})';
+          _lastSyncedAt = now;
+          _lastMessage = '$deviceName synced (${stats.toString()})';
           notifyListeners();
           _onDataSynced?.call();
 
@@ -186,6 +210,7 @@ class LocalSyncService extends ChangeNotifier {
     _server = null;
     _hostPin = '';
     _hostAddresses = const [];
+    _connectedDevices.clear();
     if (server != null) {
       await server.close(force: true);
     }
@@ -227,6 +252,11 @@ class LocalSyncService extends ChangeNotifier {
       final req = await client.postUrl(uri);
       req.headers.contentType = ContentType.json;
       req.headers.set('x-sync-pin', cleanPin);
+      final localName = Platform.localHostname.trim();
+      req.headers.set(
+        'x-device-name',
+        localName.isNotEmpty ? localName : Platform.operatingSystem,
+      );
       req.add(utf8.encode(jsonEncode(localPayload)));
 
       final res = await req.close().timeout(const Duration(seconds: 15));
@@ -242,8 +272,9 @@ class LocalSyncService extends ChangeNotifier {
       final remotePayload = jsonDecode(body) as Map<String, dynamic>;
       final stats = await mergeSyncPayloadIntoDb(remotePayload);
 
+      _connectedHost = '${uri.host}:${uri.port}';
       _lastSyncedAt = DateTime.now();
-      _lastMessage = 'Synced (${stats.toString()})';
+      _lastMessage = 'Synced with $_connectedHost (${stats.toString()})';
       _onDataSynced?.call();
       return stats;
     } catch (e) {

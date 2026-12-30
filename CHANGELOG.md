@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.6.0] - 2026-12-30
+
+### Added
+- **Connected Devices & Host Status on Local Wi-Fi Sync:**
+  - **Host (Device 1)** now lists every connected/synced device with its device name (`X-Device-Name`), IP address, last sync timestamp, and sync count.
+  - **Client (Device 2)** now displays the active **Connected to `<host:port>`** status and last synced time directly inside the sync card.
+
 ## [1.5.1] - 2026-12-30
 
 ### Fixed / Improved
