@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +7,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../data/app_database.dart';
 import '../models/models.dart';
+import '../services/app_settings_service.dart';
 import '../services/visual_matcher_service.dart';
+import '../utils/friendly_error.dart';
 import 'product_detail_screen.dart';
 import 'product_form_screen.dart';
 
@@ -27,31 +28,37 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen>
     with WidgetsBindingObserver {
-  final MobileScannerController _scannerController = MobileScannerController(
-    autoStart: false,
-    detectionSpeed: DetectionSpeed.normal,
-    formats: const [
-      BarcodeFormat.upcA,
-      BarcodeFormat.upcE,
-      BarcodeFormat.ean13,
-      BarcodeFormat.ean8,
-      BarcodeFormat.code128,
-      BarcodeFormat.code39,
-      BarcodeFormat.qrCode,
-    ],
-  );
+  late MobileScannerController _scannerController;
+  int _scannerKey = 0;
+
+  MobileScannerController _createController() => MobileScannerController(
+        autoStart: false,
+        detectionSpeed: DetectionSpeed.normal,
+        formats: const [
+          BarcodeFormat.upcA,
+          BarcodeFormat.upcE,
+          BarcodeFormat.ean13,
+          BarcodeFormat.ean8,
+          BarcodeFormat.code128,
+          BarcodeFormat.code39,
+          BarcodeFormat.qrCode,
+        ],
+      );
 
   _ScanMode _mode = _ScanMode.barcode;
+  bool _quickCountMode = false;
   bool _handlingScan = false;
   bool _cameraPausedForRoute = false;
   bool _matchingVisual = false;
-  File? _lastVisualPhoto;
+  Uint8List? _lastVisualPhotoBytes;
   List<VisualMatch> _visualMatches = const [];
+  Map<int, Uint8List?> _matchThumbnails = const {};
   String? _statusMessage;
 
   @override
   void initState() {
     super.initState();
+    _scannerController = _createController();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_scannerController.start());
   }
@@ -77,6 +84,37 @@ class _ScannerScreenState extends State<ScannerScreen>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_scannerController.dispose());
     super.dispose();
+  }
+
+  Future<void> _retryCamera() async {
+    if (!mounted || _mode != _ScanMode.barcode) return;
+    final oldController = _scannerController;
+    final newController = _createController();
+    setState(() {
+      _scannerController = newController;
+      _scannerKey++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        await oldController.dispose();
+      } catch (_) {}
+      if (!mounted ||
+          _mode != _ScanMode.barcode ||
+          !identical(_scannerController, newController)) {
+        return;
+      }
+      try {
+        await newController.start();
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _switchToVisualMode() async {
+    if (_mode == _ScanMode.visual) return;
+    setState(() => _mode = _ScanMode.visual);
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
   }
 
   Future<void> _onBarcodeDetected(BarcodeCapture capture) async {
@@ -107,21 +145,14 @@ class _ScannerScreenState extends State<ScannerScreen>
       if (!mounted) return;
 
       if (product != null) {
-        _cameraPausedForRoute = true;
-        await _scannerController.stop();
-        try {
-          if (!mounted) return;
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ProductDetailScreen(productId: product.id!),
-            ),
-          );
-        } finally {
-          _cameraPausedForRoute = false;
-          if (mounted && _mode == _ScanMode.barcode) {
-            await _scannerController.start();
+        if (_quickCountMode) {
+          final openDetails = await _showQuickCountSheet(product);
+          if (openDetails == true && mounted) {
+            await _openProductDetailWithCameraPause(product.id!);
           }
+          return;
         }
+        await _openProductDetailWithCameraPause(product.id!);
         return;
       }
 
@@ -131,12 +162,50 @@ class _ScannerScreenState extends State<ScannerScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Scan failed: $e')),
+          SnackBar(content: Text(friendlyError(e, 'Scan failed.'))),
         );
       }
     } finally {
       if (mounted) setState(() => _handlingScan = false);
     }
+  }
+
+  Future<void> _openProductDetailWithCameraPause(int productId) async {
+    _cameraPausedForRoute = true;
+    await _scannerController.stop();
+    try {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ProductDetailScreen(productId: productId),
+        ),
+      );
+    } finally {
+      _cameraPausedForRoute = false;
+      if (mounted && _mode == _ScanMode.barcode) {
+        await _scannerController.start();
+      }
+    }
+  }
+
+  Future<bool?> _showQuickCountSheet(Product initialProduct) async {
+    Uint8List? thumbBytes;
+    if (initialProduct.photoFilename != null) {
+      try {
+        thumbBytes = await AppDatabase.instance
+            .readProductPhotoBytes(initialProduct.photoFilename);
+      } catch (_) {}
+    }
+    if (!mounted) return false;
+
+    return showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => _QuickCountSheet(
+        initialProduct: initialProduct,
+        thumbnailBytes: thumbBytes,
+      ),
+    );
   }
 
   Future<void> _captureAndMatchVisual(ImageSource source) async {
@@ -150,24 +219,37 @@ class _ScannerScreenState extends State<ScannerScreen>
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _statusMessage = 'Could not access photo: $e');
+        setState(() => _statusMessage =
+            friendlyError(e, 'Could not access the camera or photo library.'));
       }
       return;
     }
     if (picked == null || !mounted) return;
 
-    final photoFile = File(picked.path);
+    final Uint8List photoBytes;
+    try {
+      photoBytes = await picked.readAsBytes();
+    } catch (e) {
+      if (mounted) {
+        setState(() =>
+            _statusMessage = friendlyError(e, 'Could not read the photo.'));
+      }
+      return;
+    }
+    if (!mounted) return;
+
     setState(() {
       _matchingVisual = true;
-      _lastVisualPhoto = photoFile;
+      _lastVisualPhotoBytes = photoBytes;
       _visualMatches = const [];
-      _statusMessage = 'Running on-device visual recognition...';
+      _matchThumbnails = const {};
+      _statusMessage = 'Matching photo against your catalog...';
     });
 
     var shouldShowNotFound = false;
     try {
       final matches =
-          await VisualMatcherService.instance.findMatches(photoFile);
+          await VisualMatcherService.instance.findMatchesBytes(photoBytes);
       final top = matches.isNotEmpty ? matches.first : null;
       await AppDatabase.instance.logScan(
         productId: top?.product.id,
@@ -178,36 +260,50 @@ class _ScannerScreenState extends State<ScannerScreen>
         matched: top != null,
       );
 
+      final thumbs = <int, Uint8List?>{};
+      for (final match in matches) {
+        final id = match.product.id;
+        if (id != null && match.product.photoFilename != null) {
+          thumbs[id] = await AppDatabase.instance
+              .readProductPhotoBytes(match.product.photoFilename);
+        }
+      }
+
       if (!mounted) return;
 
       if (matches.isNotEmpty) {
         await HapticFeedback.mediumImpact();
         setState(() {
           _visualMatches = matches;
+          _matchThumbnails = thumbs;
           _statusMessage =
-              'Found ${matches.length} offline visual match${matches.length == 1 ? '' : 'es'}';
+              'Found ${matches.length} possible match${matches.length == 1 ? '' : 'es'}';
         });
       } else {
         await HapticFeedback.heavyImpact();
         setState(() {
-          _statusMessage = 'No matching product found in local catalog.';
+          _statusMessage = 'No matching product found in your inventory.';
         });
         shouldShowNotFound = true;
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _statusMessage = 'Visual scan failed: $e');
+        setState(() => _statusMessage =
+            friendlyError(e, 'Visual scan failed. Please try another photo.'));
       }
     } finally {
       if (mounted) setState(() => _matchingVisual = false);
     }
 
     if (shouldShowNotFound && mounted) {
-      await _showNotFoundSheet(photoFile: photoFile);
+      await _showNotFoundSheet(photoBytes: photoBytes);
     }
   }
 
-  Future<void> _showNotFoundSheet({String? barcode, File? photoFile}) async {
+  Future<void> _showNotFoundSheet({
+    String? barcode,
+    Uint8List? photoBytes,
+  }) async {
     final action = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
@@ -236,8 +332,8 @@ class _ScannerScreenState extends State<ScannerScreen>
             const SizedBox(height: 8),
             Text(
               barcode != null
-                  ? 'Barcode "$barcode" is not in your local inventory yet.'
-                  : 'No saved product matched this photo offline.',
+                  ? 'Barcode "$barcode" is not in your inventory yet.'
+                  : 'No saved product matched this photo.',
             ),
             const SizedBox(height: 20),
             FilledButton.icon(
@@ -267,7 +363,7 @@ class _ScannerScreenState extends State<ScannerScreen>
           MaterialPageRoute(
             builder: (_) => ProductFormScreen(
               initialBarcode: barcode,
-              initialPhotoFile: photoFile,
+              initialPhotoBytes: photoBytes,
             ),
           ),
         );
@@ -294,8 +390,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title:
-            Text(widget.returnBarcodeOnly ? 'Scan Barcode' : 'Offline Scanner'),
+        title: Text(widget.returnBarcodeOnly ? 'Scan Barcode' : 'Scanner'),
         actions: [
           if (_mode == _ScanMode.barcode)
             ValueListenableBuilder<MobileScannerState>(
@@ -326,31 +421,50 @@ class _ScannerScreenState extends State<ScannerScreen>
         children: [
           if (!widget.returnBarcodeOnly)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SegmentedButton<_ScanMode>(
-                segments: const [
-                  ButtonSegment(
-                    value: _ScanMode.barcode,
-                    icon: Icon(Icons.qr_code_scanner),
-                    label: Text('Barcode / QR'),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  SegmentedButton<_ScanMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: _ScanMode.barcode,
+                        icon: Icon(Icons.qr_code_scanner),
+                        label: Text('Barcode / QR'),
+                      ),
+                      ButtonSegment(
+                        value: _ScanMode.visual,
+                        icon: Icon(Icons.camera_alt_outlined),
+                        label: Text('Visual Scan'),
+                      ),
+                    ],
+                    selected: {_mode},
+                    onSelectionChanged: (next) async {
+                      final mode = next.first;
+                      if (mode == _mode) return;
+                      setState(() => _mode = mode);
+                      try {
+                        if (mode == _ScanMode.barcode) {
+                          await _scannerController.start();
+                        } else {
+                          await _scannerController.stop();
+                        }
+                      } catch (_) {
+                        // Error state is surfaced via MobileScanner.errorBuilder.
+                      }
+                    },
                   ),
-                  ButtonSegment(
-                    value: _ScanMode.visual,
-                    icon: Icon(Icons.camera_alt_outlined),
-                    label: Text('Visual AI'),
-                  ),
+                  if (_mode == _ScanMode.barcode)
+                    FilterChip(
+                      avatar: const Icon(Icons.exposure_plus_1, size: 18),
+                      label: const Text('Quick Count'),
+                      selected: _quickCountMode,
+                      onSelected: (v) => setState(() => _quickCountMode = v),
+                    ),
                 ],
-                selected: {_mode},
-                onSelectionChanged: (next) async {
-                  final mode = next.first;
-                  if (mode == _mode) return;
-                  setState(() => _mode = mode);
-                  if (mode == _ScanMode.barcode) {
-                    await _scannerController.start();
-                  } else {
-                    await _scannerController.stop();
-                  }
-                },
               ),
             ),
           Expanded(
@@ -364,155 +478,547 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Widget _buildBarcodeView(ColorScheme cs) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        MobileScanner(
-          controller: _scannerController,
-          onDetect: _onBarcodeDetected,
-        ),
-        // Viewfinder reticle
-        Center(
-          child: Container(
-            width: 260,
-            height: 170,
-            decoration: BoxDecoration(
-              border: Border.all(color: cs.primary, width: 3),
-              borderRadius: BorderRadius.circular(16),
+    return MobileScanner(
+      key: ValueKey(_scannerKey),
+      controller: _scannerController,
+      onDetect: _onBarcodeDetected,
+      errorBuilder: (context, error, _) => _buildCameraErrorView(cs, error),
+      overlayBuilder: (context, _) => Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: Container(
+              width: 260,
+              height: 170,
+              decoration: BoxDecoration(
+                border: Border.all(color: cs.primary, width: 3),
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
           ),
-        ),
-        Positioned(
-          left: 24,
-          right: 24,
-          bottom: 32,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Text(
-              'Point camera at UPC, EAN-13, Code 128, or QR code.\n100% on-device recognition.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 32,
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  'Align a barcode or QR code inside the frame.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCameraErrorView(ColorScheme cs, MobileScannerException error) {
+    final (title, description, icon) = switch (error.errorCode) {
+      MobileScannerErrorCode.permissionDenied => (
+          'Camera Permission Needed',
+          'Allow camera access in your device or browser settings to scan barcodes, then try again.',
+          Icons.no_photography_outlined,
         ),
-      ],
+      MobileScannerErrorCode.unsupported => (
+          'Live Camera Not Available',
+          'This device or browser does not support live barcode scanning. You can still match items by photo.',
+          Icons.videocam_off_outlined,
+        ),
+      _ => (
+          'Camera Unavailable',
+          error.errorDetails?.message ??
+              'Make sure no other app is using the camera, then try again.',
+          Icons.error_outline_rounded,
+        ),
+    };
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 56, color: cs.error),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                description,
+                textAlign: TextAlign.center,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _retryCamera,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry Camera'),
+                  ),
+                  if (!widget.returnBarcodeOnly)
+                    OutlinedButton.icon(
+                      onPressed: _switchToVisualMode,
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Switch to Visual Scan'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildVisualView(ColorScheme cs) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            height: 220,
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cs.outlineVariant),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: _lastVisualPhoto != null
-                ? Image.file(
-                    _lastVisualPhoto!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Center(
-                      child: Icon(
-                        Icons.broken_image_outlined,
-                        size: 48,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.image_search_rounded,
-                          size: 56, color: cs.primary),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Scan a product without a barcode',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        VisualMatcherService.instance.isUsingTflite
-                            ? 'Engine: On-Device TFLite MobileNetV3'
-                            : 'Engine: On-Device Local Visual Matcher',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-          ),
-          const SizedBox(height: 16),
-          Row(
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _matchingVisual
-                      ? null
-                      : () => _captureAndMatchVisual(ImageSource.camera),
-                  icon: const Icon(Icons.photo_camera),
-                  label: const Text('Take Photo'),
+              Container(
+                height: 220,
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: _lastVisualPhotoBytes != null
+                    ? Image.memory(
+                        _lastVisualPhotoBytes!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Center(
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            size: 48,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.image_search_rounded,
+                                size: 52, color: cs.primary),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Match a product by photo',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Works best for products that already have a saved photo.',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _matchingVisual
+                          ? null
+                          : () => _captureAndMatchVisual(ImageSource.camera),
+                      icon: const Icon(Icons.photo_camera),
+                      label: const Text('Take Photo'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _matchingVisual
+                          ? null
+                          : () => _captureAndMatchVisual(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: const Text('From Gallery'),
+                    ),
+                  ),
+                ],
+              ),
+              if (_matchingVisual) ...[
+                const SizedBox(height: 20),
+                const Center(child: CircularProgressIndicator()),
+              ],
+              if (_statusMessage != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  _statusMessage!,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+              if (_visualMatches.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                Text('Possible Matches',
+                    style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                for (final match in _visualMatches) _buildMatchCard(cs, match),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMatchCard(ColorScheme cs, VisualMatch match) {
+    final thumbBytes =
+        match.product.id != null ? _matchThumbnails[match.product.id!] : null;
+    final tt = Theme.of(context).textTheme;
+    return ListenableBuilder(
+      listenable: AppSettingsService.instance,
+      builder: (context, _) {
+        final priceText = AppSettingsService.instance
+            .formatCurrency(match.product.retailPrice);
+        return Card(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () async {
+              final id = match.product.id;
+              if (id == null) return;
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ProductDetailScreen(productId: id),
+                ),
+              );
+              if (!mounted) return;
+              await _refreshMatchedProduct(id);
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: thumbBytes != null
+                        ? Image.memory(
+                            thumbBytes,
+                            width: 68,
+                            height: 68,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => _thumbPlaceholder(cs),
+                          )
+                        : _thumbPlaceholder(cs),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          match.product.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          priceText,
+                          style: tt.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: cs.primary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'SKU: ${match.product.sku} • Stock: ${match.product.quantity}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Chip(
+                    label: Text(
+                      '${(match.similarity * 100).toStringAsFixed(0)}%',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _refreshMatchedProduct(int productId) async {
+    try {
+      final latest = await AppDatabase.instance.getProductById(productId);
+      Uint8List? latestThumb;
+      if (latest?.photoFilename != null) {
+        try {
+          latestThumb = await AppDatabase.instance
+              .readProductPhotoBytes(latest!.photoFilename);
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        if (latest == null) {
+          _visualMatches = _visualMatches
+              .where((m) => m.product.id != productId)
+              .toList();
+          final nextThumbs = Map<int, Uint8List?>.from(_matchThumbnails)
+            ..remove(productId);
+          _matchThumbnails = nextThumbs;
+        } else {
+          _visualMatches = _visualMatches
+              .map(
+                (m) => m.product.id == productId
+                    ? VisualMatch(product: latest, similarity: m.similarity)
+                    : m,
+              )
+              .toList();
+          _matchThumbnails = Map<int, Uint8List?>.from(_matchThumbnails)
+            ..[productId] = latestThumb;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Widget _thumbPlaceholder(ColorScheme cs) {
+    return Container(
+      width: 68,
+      height: 68,
+      color: cs.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.inventory_2_outlined,
+        size: 28,
+        color: cs.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+class _QuickCountSheet extends StatefulWidget {
+  final Product initialProduct;
+  final Uint8List? thumbnailBytes;
+
+  const _QuickCountSheet({
+    required this.initialProduct,
+    required this.thumbnailBytes,
+  });
+
+  @override
+  State<_QuickCountSheet> createState() => _QuickCountSheetState();
+}
+
+class _QuickCountSheetState extends State<_QuickCountSheet> {
+  late Product _product;
+  bool _adjusting = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _product = widget.initialProduct;
+  }
+
+  Future<void> _adjust(int delta) async {
+    if (_adjusting || _product.id == null) return;
+    if (delta < 0 && _product.quantity <= 0) return;
+
+    setState(() {
+      _adjusting = true;
+      _errorText = null;
+    });
+    try {
+      await HapticFeedback.lightImpact();
+      final updated = await AppDatabase.instance.adjustStock(
+        productId: _product.id!,
+        delta: delta,
+        type: delta > 0 ? StockMovementType.restock : StockMovementType.sale,
+        note: 'Quick scan count',
+      );
+      if (!mounted) return;
+      setState(() => _product = updated);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorText = friendlyError(e, 'Could not update stock.'));
+    } finally {
+      if (mounted) setState(() => _adjusting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return ListenableBuilder(
+      listenable: AppSettingsService.instance,
+      builder: (context, _) {
+        final priceText =
+            AppSettingsService.instance.formatCurrency(_product.retailPrice);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: SizedBox(
+                  height: 160,
+                  width: double.infinity,
+                  child: widget.thumbnailBytes != null
+                      ? Image.memory(
+                          widget.thumbnailBytes!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => _placeholder(cs),
+                        )
+                      : _placeholder(cs),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _matchingVisual
-                      ? null
-                      : () => _captureAndMatchVisual(ImageSource.gallery),
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('From Gallery'),
+              const SizedBox(height: 14),
+              Text(
+                _product.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                priceText,
+                style: tt.headlineSmall?.copyWith(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: cs.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'SKU: ${_product.sku}',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: 'Decrease stock',
+                      onPressed: (_adjusting || _product.quantity <= 0)
+                          ? null
+                          : () => _adjust(-1),
+                      icon: const Icon(Icons.remove),
+                    ),
+                    Column(
+                      children: [
+                        Text(
+                          '${_product.quantity}',
+                          style: tt.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Text(
+                          'In stock',
+                          style:
+                              tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'Increase stock',
+                      onPressed: _adjusting ? null : () => _adjust(1),
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
+              ),
+              if (_errorText != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _errorText!,
+                  textAlign: TextAlign.center,
+                  style: tt.bodySmall?.copyWith(color: cs.error),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).pop(true),
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('Details'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Next Scan'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-          if (_matchingVisual) ...[
-            const SizedBox(height: 20),
-            const Center(child: CircularProgressIndicator()),
-          ],
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              _statusMessage!,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ],
-          if (_visualMatches.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Top Local Matches',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            for (final match in _visualMatches)
-              Card(
-                child: ListTile(
-                  title: Text(match.product.name),
-                  subtitle: Text(
-                    'SKU: ${match.product.sku} • Stock: ${match.product.quantity}',
-                  ),
-                  trailing: Chip(
-                    label:
-                        Text('${(match.similarity * 100).toStringAsFixed(0)}%'),
-                  ),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            ProductDetailScreen(productId: match.product.id!),
-                      ),
-                    );
-                  },
-                ),
-              ),
-          ],
-        ],
+        );
+      },
+    );
+  }
+
+  Widget _placeholder(ColorScheme cs) {
+    return Container(
+      height: 160,
+      width: double.infinity,
+      color: cs.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.inventory_2_outlined,
+        size: 48,
+        color: cs.onSurfaceVariant,
       ),
     );
   }

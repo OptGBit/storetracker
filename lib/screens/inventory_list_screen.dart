@@ -1,12 +1,25 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../data/app_database.dart';
 import '../models/models.dart';
+import '../services/app_settings_service.dart';
+import '../theme/inventory_colors.dart';
+import '../utils/friendly_error.dart';
 import 'product_detail_screen.dart';
 import 'product_form_screen.dart';
+
+enum _InventorySort {
+  updated('Recently Updated'),
+  name('Name (A–Z)'),
+  stockLow('Stock: Low → High'),
+  valueHigh('Value: High → Low');
+
+  const _InventorySort(this.label);
+  final String label;
+}
 
 class InventoryListScreen extends StatefulWidget {
   const InventoryListScreen({super.key});
@@ -21,14 +34,58 @@ class InventoryListScreenState extends State<InventoryListScreen> {
   int _refreshSeq = 0;
 
   List<Product> _products = const [];
-  Map<int, File?> _photoFiles = const {};
+  Map<int, Uint8List?> _photoBytes = const {};
   List<Category> _categories = const [];
   List<String> _suppliers = const [];
   String _stockFilter = 'all';
   int? _categoryId;
   String? _supplier;
+  _InventorySort _sort = _InventorySort.updated;
   bool _loading = true;
   String? _error;
+
+  bool get _hasActiveFilters =>
+      _searchCtrl.text.trim().isNotEmpty ||
+      _stockFilter != 'all' ||
+      _categoryId != null ||
+      _supplier != null;
+
+  void _resetFilters() {
+    _searchDebounce?.cancel();
+    setState(() {
+      _searchCtrl.clear();
+      _stockFilter = 'all';
+      _categoryId = null;
+      _supplier = null;
+    });
+    refresh();
+  }
+
+  List<Product> _sortedProducts() {
+    final list = List<Product>.of(_products);
+    switch (_sort) {
+      case _InventorySort.updated:
+        list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      case _InventorySort.name:
+        list.sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case _InventorySort.stockLow:
+        list.sort((a, b) {
+          final cmp = a.quantity.compareTo(b.quantity);
+          return cmp != 0
+              ? cmp
+              : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+      case _InventorySort.valueHigh:
+        list.sort((a, b) {
+          final cmp = b.inventoryValue.compareTo(a.inventoryValue);
+          return cmp != 0
+              ? cmp
+              : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+    }
+    return list;
+  }
 
   @override
   void initState() {
@@ -85,11 +142,11 @@ class InventoryListScreenState extends State<InventoryListScreen> {
         stockFilter: _stockFilter,
       );
 
-      final photoFiles = <int, File?>{};
+      final photoBytes = <int, Uint8List?>{};
       for (final prod in products) {
         if (prod.id != null && prod.photoFilename != null) {
-          photoFiles[prod.id!] =
-              await AppDatabase.instance.resolvePhotoFile(prod.photoFilename);
+          photoBytes[prod.id!] = await AppDatabase.instance
+              .readProductPhotoBytes(prod.photoFilename);
         }
       }
 
@@ -100,14 +157,17 @@ class InventoryListScreenState extends State<InventoryListScreen> {
         _categoryId = nextCategoryId;
         _supplier = nextSupplier;
         _products = products;
-        _photoFiles = photoFiles;
+        _photoBytes = photoBytes;
         _error = null;
         _loading = false;
       });
     } catch (e) {
       if (!mounted || seq != _refreshSeq) return;
       setState(() {
-        _error = 'Failed to load inventory: $e';
+        _error = friendlyError(
+          e,
+          'Could not load inventory. Please try again.',
+        );
         _loading = false;
       });
     }
@@ -119,8 +179,14 @@ class InventoryListScreenState extends State<InventoryListScreen> {
     final safeCategoryId =
         _categories.any((c) => c.id == _categoryId) ? _categoryId : null;
     final safeSupplier = _suppliers.contains(_supplier) ? _supplier : null;
-    return Column(
-      children: [
+    final sorted = _sortedProducts();
+    return ListenableBuilder(
+      listenable: AppSettingsService.instance,
+      builder: (context, _) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: Column(
+            children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: SearchBar(
@@ -163,6 +229,12 @@ class InventoryListScreenState extends State<InventoryListScreen> {
                     selected: _stockFilter == entry.$1,
                     onSelected: (_) => applyStockFilter(entry.$1),
                   ),
+                ),
+              if (_hasActiveFilters)
+                ActionChip(
+                  avatar: const Icon(Icons.close, size: 16),
+                  label: const Text('Clear'),
+                  onPressed: _resetFilters,
                 ),
             ],
           ),
@@ -238,6 +310,64 @@ class InventoryListScreenState extends State<InventoryListScreen> {
           ),
         ),
 
+        // Result count + sort control
+        if (!_loading && _error == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 12, 4),
+            child: Row(
+              children: [
+                Text(
+                  '${sorted.length} product${sorted.length == 1 ? '' : 's'}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
+                const Spacer(),
+                PopupMenuButton<_InventorySort>(
+                  initialValue: _sort,
+                  tooltip: 'Sort products',
+                  onSelected: (v) => setState(() => _sort = v),
+                  itemBuilder: (ctx) => _InventorySort.values
+                      .map(
+                        (s) => PopupMenuItem(
+                          value: s,
+                          child: Row(
+                            children: [
+                              if (s == _sort)
+                                Icon(Icons.check, size: 18, color: cs.primary)
+                              else
+                                const SizedBox(width: 18),
+                              const SizedBox(width: 8),
+                              Text(s.label),
+                            ],
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.sort, size: 18, color: cs.primary),
+                        const SizedBox(width: 4),
+                        Text(
+                          _sort.label,
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(color: cs.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -268,77 +398,151 @@ class InventoryListScreenState extends State<InventoryListScreen> {
                         ),
                       ),
                     )
-                  : _products.isEmpty
+                  : sorted.isEmpty
                       ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.inventory_2_outlined,
-                                  size: 56, color: cs.onSurfaceVariant),
-                              const SizedBox(height: 8),
-                              const Text('No matching products found.'),
-                              const SizedBox(height: 12),
-                              FilledButton.icon(
-                                onPressed: () async {
-                                  final id =
-                                      await Navigator.of(context).push<int>(
-                                    MaterialPageRoute(
-                                        builder: (_) =>
-                                            const ProductFormScreen()),
-                                  );
-                                  if (id != null) await refresh();
-                                },
-                                icon: const Icon(Icons.add),
-                                label: const Text('Add Product'),
-                              ),
-                            ],
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.inventory_2_outlined,
+                                    size: 56, color: cs.onSurfaceVariant),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _hasActiveFilters
+                                      ? 'No products match the current filters.'
+                                      : 'Your inventory is empty.',
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (_hasActiveFilters)
+                                      FilledButton.icon(
+                                        onPressed: _resetFilters,
+                                        icon: const Icon(Icons.filter_alt_off),
+                                        label: const Text('Reset Filters'),
+                                      ),
+                                    if (_hasActiveFilters)
+                                      OutlinedButton.icon(
+                                        onPressed: () async {
+                                          final id = await Navigator.of(context)
+                                              .push<int>(
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const ProductFormScreen()),
+                                          );
+                                          if (id != null) await refresh();
+                                        },
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Add Product'),
+                                      )
+                                    else
+                                      FilledButton.icon(
+                                        onPressed: () async {
+                                          final id = await Navigator.of(context)
+                                              .push<int>(
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const ProductFormScreen()),
+                                          );
+                                          if (id != null) await refresh();
+                                        },
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Add Product'),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         )
                       : RefreshIndicator(
                           onRefresh: refresh,
-                          child: ListView.builder(
+                          child: ListView(
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                            itemCount: _products.length,
-                            itemBuilder: (ctx, i) => _ProductTile(
-                              product: _products[i],
-                              photoFile: _photoFiles[_products[i].id],
-                              onTap: () async {
-                                await Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ProductDetailScreen(
-                                      productId: _products[i].id!,
-                                    ),
-                                  ),
-                                );
-                                await refresh();
-                              },
-                            ),
+                            children: [
+                              Card(
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    for (var i = 0; i < sorted.length; i++) ...[
+                                      if (i > 0) const Divider(height: 1),
+                                      _ProductTile(
+                                        product: sorted[i],
+                                        photoBytes: _photoBytes[sorted[i].id],
+                                        formattedPrice: AppSettingsService
+                                            .instance
+                                            .formatCurrency(
+                                                sorted[i].retailPrice),
+                                        onTap: () async {
+                                          await Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  ProductDetailScreen(
+                                                productId: sorted[i].id!,
+                                              ),
+                                            ),
+                                          );
+                                          await refresh();
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
         ),
-      ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
 
 class _ProductTile extends StatelessWidget {
   final Product product;
-  final File? photoFile;
+  final Uint8List? photoBytes;
+  final String formattedPrice;
   final VoidCallback onTap;
 
   const _ProductTile({
     required this.product,
-    required this.photoFile,
+    required this.photoBytes,
+    required this.formattedPrice,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final badgeColor = switch (product.stockStatus) {
-      StockStatus.outOfStock => cs.error,
-      StockStatus.lowStock => Colors.orange.shade700,
-      StockStatus.inStock => Colors.green.shade700,
+    final invColors = InventoryColors.of(context);
+    final (badgeColor, badgeBg, statusIcon, statusText) =
+        switch (product.stockStatus) {
+      StockStatus.outOfStock => (
+          invColors.outOfStock,
+          invColors.outOfStockContainer,
+          Icons.error_outline,
+          'Out',
+        ),
+      StockStatus.lowStock => (
+          invColors.lowStock,
+          invColors.lowStockContainer,
+          Icons.warning_amber_rounded,
+          'Low',
+        ),
+      StockStatus.inStock => (
+          invColors.inStock,
+          invColors.inStockContainer,
+          Icons.check_circle_outline,
+          'In stock',
+        ),
     };
 
     Widget placeholder() => Container(
@@ -346,38 +550,54 @@ class _ProductTile extends StatelessWidget {
           child: const Icon(Icons.inventory_2_outlined),
         );
 
-    return Card(
-      child: ListTile(
-        onTap: onTap,
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: photoFile != null
-                ? Image.file(
-                    photoFile!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => placeholder(),
-                  )
-                : placeholder(),
-          ),
+    return ListTile(
+      onTap: onTap,
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: photoBytes != null
+              ? Image.memory(
+                  photoBytes!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => placeholder(),
+                )
+              : placeholder(),
         ),
-        title: Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          'SKU: ${product.sku} • ${product.formattedLocation}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Container(
+      ),
+      title: Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        '$formattedPrice • SKU: ${product.sku} • ${product.formattedLocation}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Semantics(
+        label: '$statusText, ${product.quantity} units',
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: badgeColor.withValues(alpha: 0.14),
+            color: badgeBg,
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Text(
-            '${product.quantity}',
-            style: TextStyle(fontWeight: FontWeight.bold, color: badgeColor),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(statusIcon, size: 15, color: badgeColor),
+              const SizedBox(width: 4),
+              Text(
+                product.stockStatus == StockStatus.outOfStock
+                    ? 'Out'
+                    : product.stockStatus == StockStatus.lowStock
+                        ? '${product.quantity} Low'
+                        : '${product.quantity}',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: badgeColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -3,7 +3,22 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class AppCurrency {
+  final String code;
+  final String symbol;
+  final String name;
+  final int decimalDigits;
+
+  const AppCurrency({
+    required this.code,
+    required this.symbol,
+    required this.name,
+    this.decimalDigits = 2,
+  });
+}
 
 const int _defaultPinIterations = 10000;
 
@@ -39,16 +54,61 @@ class AppSettingsService extends ChangeNotifier {
   static final AppSettingsService instance = AppSettingsService._();
 
   static const _themeKey = 'theme_mode';
+  static const _currencyKey = 'currency_code';
   static const _pinRecordKey = 'pin_record';
   static const _legacyPinHashKey = 'pin_hash';
   static const _legacyPinSaltKey = 'pin_salt';
 
+  static const List<AppCurrency> supportedCurrencies = [
+    AppCurrency(code: 'USD', symbol: '\$', name: 'US Dollar'),
+    AppCurrency(code: 'PHP', symbol: '₱', name: 'Philippine Peso'),
+    AppCurrency(code: 'EUR', symbol: '€', name: 'Euro'),
+    AppCurrency(code: 'GBP', symbol: '£', name: 'British Pound'),
+    AppCurrency(code: 'JPY', symbol: '¥', name: 'Japanese Yen', decimalDigits: 0),
+    AppCurrency(code: 'CAD', symbol: 'CA\$', name: 'Canadian Dollar'),
+    AppCurrency(code: 'AUD', symbol: 'A\$', name: 'Australian Dollar'),
+    AppCurrency(code: 'SGD', symbol: 'S\$', name: 'Singapore Dollar'),
+    AppCurrency(code: 'INR', symbol: '₹', name: 'Indian Rupee'),
+    AppCurrency(code: 'KRW', symbol: '₩', name: 'South Korean Won', decimalDigits: 0),
+    AppCurrency(code: 'CNY', symbol: '¥', name: 'Chinese Yuan'),
+    AppCurrency(code: 'MYR', symbol: 'RM', name: 'Malaysian Ringgit'),
+    AppCurrency(code: 'IDR', symbol: 'Rp', name: 'Indonesian Rupiah', decimalDigits: 0),
+    AppCurrency(code: 'THB', symbol: '฿', name: 'Thai Baht'),
+    AppCurrency(code: 'VND', symbol: '₫', name: 'Vietnamese Dong', decimalDigits: 0),
+    AppCurrency(code: 'AED', symbol: 'AED ', name: 'UAE Dirham'),
+  ];
+
   ThemeMode _themeMode = ThemeMode.system;
+  String _currencyCode = 'USD';
   String? _pinHash;
   String? _pinSalt;
 
   ThemeMode get themeMode => _themeMode;
+  String get currencyCode => _currencyCode;
+  AppCurrency get currency => supportedCurrencies.firstWhere(
+        (c) => c.code == _currencyCode,
+        orElse: () => supportedCurrencies.first,
+      );
+  String get currencySymbol => currency.symbol;
   bool get isPinEnabled => _pinHash != null && _pinSalt != null;
+
+  String formatCurrency(double amount) {
+    final safe = amount.isFinite ? amount : 0.0;
+    final c = currency;
+    return NumberFormat.currency(
+      symbol: c.symbol,
+      decimalDigits: c.decimalDigits,
+    ).format(safe);
+  }
+
+  String formatCompactCurrency(double amount) {
+    final safe = amount.isFinite ? amount : 0.0;
+    final c = currency;
+    return NumberFormat.compactCurrency(
+      symbol: c.symbol,
+      decimalDigits: c.decimalDigits == 0 ? 0 : 1,
+    ).format(safe);
+  }
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -58,6 +118,12 @@ class AppSettingsService extends ChangeNotifier {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    final savedCurrency = prefs.getString(_currencyKey)?.trim().toUpperCase();
+    _currencyCode = (savedCurrency != null &&
+            supportedCurrencies.any((c) => c.code == savedCurrency))
+        ? savedCurrency
+        : 'USD';
+
     final record = prefs.getString(_pinRecordKey);
     if (record != null) {
       final sep = record.indexOf(':');
@@ -80,6 +146,20 @@ class AppSettingsService extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, mode.name);
+  }
+
+  Future<void> setCurrencyCode(String code) async {
+    final normalized = code.trim().toUpperCase();
+    if (!supportedCurrencies.any((c) => c.code == normalized)) {
+      throw ArgumentError.value(code, 'code', 'Unsupported currency code');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final ok = await prefs.setString(_currencyKey, normalized);
+    if (!ok) {
+      throw StateError('Failed to save currency preference.');
+    }
+    _currencyCode = normalized;
+    notifyListeners();
   }
 
   Future<void> setPin(String pin) async {

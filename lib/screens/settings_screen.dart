@@ -1,12 +1,10 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../services/app_settings_service.dart';
 import '../services/backup_export_service.dart';
 import '../services/visual_matcher_service.dart';
+import '../utils/friendly_error.dart';
 
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onDataRestored;
@@ -30,22 +28,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final origin = _shareOrigin();
     setState(() => _busy = true);
     try {
-      final file = await BackupExportService.instance.exportInventoryCsv();
-      if (!mounted) return;
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        subject: 'StoreTracker Inventory CSV',
-        sharePositionOrigin: origin,
-      );
+      final exported = await BackupExportService.instance
+          .exportInventoryCsv(sharePositionOrigin: origin);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Exported CSV to ${file.path}')),
+          SnackBar(content: Text('Exported CSV: $exported')),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('CSV export failed: $e')),
+          SnackBar(content: Text(friendlyError(e, 'Could not export CSV.'))),
         );
       }
     } finally {
@@ -57,22 +50,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final origin = _shareOrigin();
     setState(() => _busy = true);
     try {
-      final zip = await BackupExportService.instance.createFullBackupZip();
-      if (!mounted) return;
-      await Share.shareXFiles(
-        [XFile(zip.path)],
-        subject: 'StoreTracker Full Offline Backup (ZIP)',
-        sharePositionOrigin: origin,
-      );
+      final backup = await BackupExportService.instance
+          .createFullBackupZip(sharePositionOrigin: origin);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Backup saved: ${zip.path}')),
+          SnackBar(content: Text('Backup saved: $backup')),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Backup failed: $e')),
+          SnackBar(content: Text(friendlyError(e, 'Could not create backup.'))),
         );
       }
     } finally {
@@ -87,11 +75,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['zip'],
+        withData: true,
       );
       final files = picked?.files;
-      final path =
-          (files != null && files.isNotEmpty) ? files.first.path : null;
-      if (path == null || !mounted) return;
+      if (files == null || files.isEmpty || !mounted) return;
+      final bytes = files.first.bytes;
+      if (bytes == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not read the selected backup ZIP file.'),
+          ),
+        );
+        return;
+      }
 
       final confirmed = await showDialog<bool>(
         context: context,
@@ -114,7 +110,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       if (!mounted || confirmed != true) return;
 
-      await BackupExportService.instance.restoreFromBackupZip(File(path));
+      await BackupExportService.instance.restoreFromBackupZipBytes(bytes);
       if (!mounted) return;
       widget.onDataRestored();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -123,7 +119,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Restore failed: $e')),
+          SnackBar(
+            content: Text(friendlyError(e, 'Could not restore backup.')),
+          ),
         );
       }
     } finally {
@@ -159,9 +157,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = AppSettingsService.instance;
     return ListenableBuilder(
       listenable: settings,
-      builder: (context, _) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-        children: [
+      builder: (context, _) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
+            children: [
           if (_busy) const LinearProgressIndicator(),
           const SizedBox(height: 8),
           Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
@@ -176,6 +177,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onSelectionChanged: (s) => settings.setThemeMode(s.first),
           ),
           const SizedBox(height: 24),
+          Text('Currency', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey(settings.currencyCode),
+                initialValue: settings.currencyCode,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Display Currency',
+                  prefixIcon: Icon(Icons.payments_outlined),
+                ),
+                items: AppSettingsService.supportedCurrencies
+                    .map(
+                      (c) => DropdownMenuItem<String>(
+                        value: c.code,
+                        child: Text(
+                          '${c.code} (${c.symbol.trim()}) — ${c.name}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (code) {
+                  if (code != null) {
+                    settings.setCurrencyCode(code);
+                  }
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
           Text('Security', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Card(
@@ -183,7 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Local PIN Lock'),
               subtitle: Text(
                 settings.isPinEnabled
-                    ? 'Protected with salted SHA-256 local PIN'
+                    ? 'PIN required when opening or resuming the app'
                     : 'Require a 4–6 digit PIN on app launch',
               ),
               value: settings.isPinEnabled,
@@ -192,7 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   await _configurePin();
                 } else {
                   final verified = await _verifyCurrentPin();
-                  if (verified) {
+                  if (verified && mounted) {
                     await settings.clearPin();
                   }
                 }
@@ -231,8 +265,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.archive_outlined),
                   title: const Text('Create Full Local Backup (ZIP)'),
-                  subtitle:
-                      const Text('Bundles SQLite database + product photos'),
+                  subtitle: const Text(
+                    'Saves all products, stock history, and photos in one ZIP file',
+                  ),
                   onTap: _busy ? null : _createBackupZip,
                 ),
                 const Divider(height: 1),
@@ -245,19 +280,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              'Note: Browser backups restore in a browser; mobile backups restore on mobile devices.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
           const SizedBox(height: 20),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.memory_outlined),
-              title: const Text('On-Device Visual Engine'),
+              leading: const Icon(Icons.image_search_outlined),
+              title: const Text('Visual Product Matching'),
               subtitle: Text(
                 VisualMatcherService.instance.isUsingTflite
-                    ? 'TFLite MobileNetV3 (100% offline)'
-                    : 'Local 128-dim visual descriptor (drop mobilenet_v3_embedder.tflite into assets/models/ to upgrade)',
+                    ? 'Enhanced offline neural matching active'
+                    : 'Standard offline visual matching active',
               ),
             ),
           ),
         ],
+      ),
+        ),
       ),
     );
   }

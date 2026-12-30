@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/inventory_list_screen.dart';
 import 'screens/pin_lock_screen.dart';
+import 'screens/product_form_screen.dart';
 import 'screens/scanner_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_settings_service.dart';
 import 'services/visual_matcher_service.dart';
+import 'theme/inventory_colors.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -49,6 +51,38 @@ class _StoreTrackerAppState extends State<StoreTrackerApp>
   }
 
   @override
+  Future<bool> didPopRoute() async {
+    if (_locked && AppSettingsService.instance.isPinEnabled) {
+      return true;
+    }
+    return super.didPopRoute();
+  }
+
+  ThemeData _buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    final cs = ColorScheme.fromSeed(
+      seedColor: isDark ? const Color(0xFF289672) : const Color(0xFF1E6F5C),
+      brightness: brightness,
+    );
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: cs,
+      cardTheme: CardThemeData(
+        elevation: 0,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      extensions: [isDark ? InventoryColors.dark : InventoryColors.light],
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final settings = AppSettingsService.instance;
     return ListenableBuilder(
@@ -57,28 +91,33 @@ class _StoreTrackerAppState extends State<StoreTrackerApp>
         title: 'StoreTracker Offline',
         debugShowCheckedModeBanner: false,
         themeMode: settings.themeMode,
-        theme: ThemeData(
-          useMaterial3: true,
-          colorSchemeSeed: const Color(0xFF1E6F5C),
-          brightness: Brightness.light,
-        ),
-        darkTheme: ThemeData(
-          useMaterial3: true,
-          colorSchemeSeed: const Color(0xFF289672),
-          brightness: Brightness.dark,
-        ),
+        theme: _buildTheme(Brightness.light),
+        darkTheme: _buildTheme(Brightness.dark),
         home: const StoreTrackerShell(),
-        builder: (context, child) => Stack(
-          children: [
-            if (child != null) child,
-            if (_locked && settings.isPinEnabled)
-              Positioned.fill(
-                child: PinLockScreen(
-                  onUnlocked: () => setState(() => _locked = false),
+        builder: (context, child) {
+          final isLocked = _locked && settings.isPinEnabled;
+          return Stack(
+            children: [
+              if (child != null)
+                ExcludeFocus(
+                  excluding: isLocked,
+                  child: ExcludeSemantics(
+                    excluding: isLocked,
+                    child: AbsorbPointer(
+                      absorbing: isLocked,
+                      child: child,
+                    ),
+                  ),
                 ),
-              ),
-          ],
-        ),
+              if (isLocked)
+                Positioned.fill(
+                  child: PinLockScreen(
+                    onUnlocked: () => setState(() => _locked = false),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -92,6 +131,7 @@ class StoreTrackerShell extends StatefulWidget {
 }
 
 class _StoreTrackerShellState extends State<StoreTrackerShell> {
+  final _shellStackKey = GlobalKey();
   final _dashboardKey = GlobalKey<DashboardScreenState>();
   final _inventoryKey = GlobalKey<InventoryListScreenState>();
   int _tabIndex = 0;
@@ -109,56 +149,118 @@ class _StoreTrackerShellState extends State<StoreTrackerShell> {
     _refreshAll();
   }
 
+  Future<void> _openAddProduct() async {
+    final id = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => const ProductFormScreen()),
+    );
+    if (id != null && mounted) {
+      _refreshAll();
+    }
+  }
+
+  void _onSelectTab(int i) {
+    setState(() => _tabIndex = i);
+    if (i == 0) _dashboardKey.currentState?.refresh();
+    if (i == 1) _inventoryKey.currentState?.refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     const titles = ['Dashboard', 'Inventory', 'Settings'];
-    return Scaffold(
-      appBar: AppBar(title: Text(titles[_tabIndex])),
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          DashboardScreen(
-            key: _dashboardKey,
-            onJumpToInventory: (filter) {
-              setState(() => _tabIndex = 1);
-              _inventoryKey.currentState
-                  ?.applyStockFilter(filter, clearOtherFilters: true);
-            },
+    final content = IndexedStack(
+      key: _shellStackKey,
+      index: _tabIndex,
+      children: [
+        DashboardScreen(
+          key: _dashboardKey,
+          onJumpToInventory: (filter) {
+            setState(() => _tabIndex = 1);
+            _inventoryKey.currentState
+                ?.applyStockFilter(filter, clearOtherFilters: true);
+          },
+        ),
+        InventoryListScreen(key: _inventoryKey),
+        SettingsScreen(onDataRestored: _refreshAll),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 600;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(titles[_tabIndex]),
+            actions: [
+              if (_tabIndex != 2)
+                IconButton(
+                  tooltip: 'Add product',
+                  icon: const Icon(Icons.add),
+                  onPressed: _openAddProduct,
+                ),
+            ],
           ),
-          InventoryListScreen(key: _inventoryKey),
-          SettingsScreen(onDataRestored: _refreshAll),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openScanner,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('Scan'),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) {
-          setState(() => _tabIndex = i);
-          if (i == 0) _dashboardKey.currentState?.refresh();
-          if (i == 1) _inventoryKey.currentState?.refresh();
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
-            label: 'Dashboard',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.inventory_2_outlined),
-            selectedIcon: Icon(Icons.inventory_2),
-            label: 'Inventory',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
-      ),
+          body: isWide
+              ? Row(
+                  children: [
+                    NavigationRail(
+                      selectedIndex: _tabIndex,
+                      onDestinationSelected: _onSelectTab,
+                      labelType: NavigationRailLabelType.all,
+                      destinations: const [
+                        NavigationRailDestination(
+                          icon: Icon(Icons.dashboard_outlined),
+                          selectedIcon: Icon(Icons.dashboard),
+                          label: Text('Dashboard'),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.inventory_2_outlined),
+                          selectedIcon: Icon(Icons.inventory_2),
+                          label: Text('Inventory'),
+                        ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.settings_outlined),
+                          selectedIcon: Icon(Icons.settings),
+                          label: Text('Settings'),
+                        ),
+                      ],
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: content),
+                  ],
+                )
+              : content,
+          floatingActionButton: _tabIndex == 2
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: _openScanner,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan'),
+                ),
+          bottomNavigationBar: isWide
+              ? null
+              : NavigationBar(
+                  selectedIndex: _tabIndex,
+                  onDestinationSelected: _onSelectTab,
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.dashboard_outlined),
+                      selectedIcon: Icon(Icons.dashboard),
+                      label: 'Dashboard',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.inventory_2_outlined),
+                      selectedIcon: Icon(Icons.inventory_2),
+                      label: 'Inventory',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.settings_outlined),
+                      selectedIcon: Icon(Icons.settings),
+                      label: 'Settings',
+                    ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }

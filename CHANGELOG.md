@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to **StoreTracker** are documented in this file.
+
+## [1.1.0] - 2026-12-30
+
+### Added
+- **Full Flutter Web / Browser Support:** Offline browser persistence via `SharedPreferences` (`localStorage`) JSON store with starter categories, base64 photo storage (auto-downscaled/JPEG-compressed to stay within browser quota), pure-Dart Web CSV/ZIP backup & restore, and conditional `tflite_flutter` / `dart:io` isolation so `flutter build web` compiles cleanly alongside Android.
+- **Multi-Currency Support (16 Currencies):** Added `AppCurrency` and a Settings currency selector (`USD`, `PHP`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `SGD`, `INR`, `KRW`, `CNY`, `MYR`, `IDR`, `THB`, `VND`, `AED`) with persisted selection and reactive formatting (`formatCurrency`, `formatCompactCurrency`) across Dashboard, Inventory, Product Detail, Product Form, and Scanner.
+- **Prominent Scanned Item Photo & Price Display:** Enlarged product hero photo (`280px` on Product Detail, `160px` full-width in Quick Count sheet, `68×68` in Visual Match cards) and highlighted **Retail Price** in large, bold, primary-colored tabular typography.
+- **Quick Count Bulk-Scan Mode:** Added an optional **Quick Count** toggle in Barcode Scanner mode that opens a fast bottom sheet with product photo, price, live `-1` / `+1` steppers with haptic feedback, **Details**, and **Next Scan**.
+- **Remove Photo Action:** Added a **Remove** button on Product Form to clear existing product photos and clean up stored images and visual embeddings on both Web and native.
+- **Responsive Adaptive Layout:** Switched to `NavigationRail` at `width >= 600` (with preserved tab state) and centered `maxWidth: 840` layouts across screens.
+- **Semantic Light/Dark Status Tokens:** Introduced `ThemeExtension<InventoryColors>` with WCAG AA verified light and dark tokens for In Stock, Low Stock, and Out of Stock states.
+- **Plain-Language Error Handling:** Added `friendlyError()` helper so users never see raw Dart/SQLite/storage exception strings in SnackBars or error states.
+- **Expanded Unit Tests:** Grew `test/inventory_core_test.dart` to **12/12 passing tests**, covering Web `AppDatabase` parity, photo removal + embedding cleanup, Web ZIP restore validation & corrupt-snapshot rollback, `friendlyError()`, and 2-decimal/0-decimal/non-finite currency formatting.
+
+### UX & Polish Improvements
+- **Structured 3-Section Product Form:** Grouped fields into *Essentials*, *Category & Pricing*, and a collapsible *Storage, Expiration & Notes* `ExpansionTile`, removed the duplicate AppBar Save button, added numeric `FilteringTextInputFormatter`s, `TextInputAction.next` chaining, localized currency `prefixText`, accessible `InkWell` + `Semantics` photo picker, and a dirty-form `PopScope` discard guard.
+- **Camera Error Recovery:** Added `MobileScanner.errorBuilder` with direct **Retry Camera** and **Switch to Visual Scan** recovery actions, plus 1-line photo-enrollment guidance in Visual Scan mode.
+- **Inventory & Detail Refinements:** Replaced color-only stock badges with icon + text semantic pills, added result counts, client-side sort menu (*Recently Updated*, *Name*, *Stock Low → High*, *Value High → Low*), compact **Clear** / **Reset Filters** CTAs, single-card grouped lists with `Divider`, retail price in Inventory tiles, **Unit Profit** in Product Detail, Undo `SnackBar` on quick `-1`/`+1` adjustments, movement save confirmation toast, and stepper `tooltip`s.
+- **Store-Staff Copy & Accessibility:** Removed developer jargon across Dashboard, Settings, and Scanner; added `tooltip`s and `Semantics(liveRegion: true)` on `PinLockScreen`.
+
+### Bug Fixes
+- **Scanner Camera Retry Lifecycle:** Fixed `MobileScannerController` use-after-dispose crash in `_retryCamera()` by swapping the new controller in `setState()` first and disposing the old controller in `addPostFrameCallback` with `mounted` and identity guards before calling `start()`.
+- **Scanner Mode-Switch & Visual Match Refresh:** Wrapped `start()`/`stop()` mode switches in `try/catch` and refreshed/removed Visual Match cards when returning from an edited or deleted product.
+- **PIN Lock Security & Back Button:** Blocked hardware Back via `didPopRoute()` and `PopScope(canPop: false)` and isolated underlying widgets with `ExcludeFocus`, `ExcludeSemantics`, and `AbsorbPointer` while locked.
+- **Backup ZIP Resource Safety:** Wrapped `ZipFileEncoder` writes in `try/finally { encoder.close(); }` in `backup_io.dart` to prevent file-handle leaks on error; added cross-platform Web vs mobile ZIP mismatch validation and non-UTF8 JSON handling.
+- **Web Store Atomicity & Photo Normalization:** Moved `mutate()` inside `try` in `_mutateAndPersist` so partial in-memory mutations roll back on failure, normalized empty/whitespace `photoFilename` to `null`, added monotonic `_photoSeq` filename suffixes, and ensured stale `product_embeddings` are deleted on photo removal or replacement.
+- **Currency & Math Guards:** Guarded `NaN`/`Infinity` in `formatCurrency`, `formatCompactCurrency`, `l2Normalize`, and `cosineSimilarity`; verified `prefs.setString` succeeds before mutating in-memory currency state.
+- **Visual Matcher Resilience:** Guarded empty/corrupt image bytes in `img.decodeImage` and isolated per-item photo read failures during catalog re-indexing.
+- **UI Edge Cases:** Preserved `IndexedStack` state across `NavigationBar`/`NavigationRail` breakpoints via `GlobalKey`, prevented Retail Price hero `Row` overflow with `Wrap` + `FittedBox`, fixed exact `appliedDelta` Undo calculation, stabilized Dashboard summary grid height (`mainAxisExtent: 124`), added `PopScope` `!_saving` guard and async error handling in Product Form, added missing `mounted` check in Settings PIN clear, mapped `categories.name` UNIQUE errors in `friendlyError()`, and added deterministic alphabetical tie-breakers to Inventory sorts.
+
+## [1.0.0] - 2026-12-30
+
+### Added
+- Initial release of **StoreTracker** — 100% offline, local-first Flutter product inventory tracker with on-device barcode & visual product scanning, SQLite storage, stock movement history, PIN lock, CSV export, ZIP backup/restore, Android runner with AGP 9 compatibility, and GitHub Actions Android APK build workflow.

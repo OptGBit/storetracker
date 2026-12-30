@@ -1,12 +1,12 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
-import 'package:tflite_flutter/tflite_flutter.dart';
 
 import '../data/app_database.dart';
 import '../models/models.dart';
+import 'tflite_embedder_stub.dart'
+    if (dart.library.io) 'tflite_embedder_io.dart';
 
 /// Pure-Dart math utilities for L2-normalized embeddings (also unit-tested).
 Float32List l2Normalize(List<double> raw) {
@@ -16,7 +16,7 @@ Float32List l2Normalize(List<double> raw) {
   }
   final norm = math.sqrt(sumSq);
   final out = Float32List(raw.length);
-  if (norm <= 1e-12) return out;
+  if (!norm.isFinite || norm <= 1e-12) return out;
   for (var i = 0; i < raw.length; i++) {
     out[i] = raw[i] / norm;
   }
@@ -34,7 +34,9 @@ double cosineSimilarity(Float32List a, Float32List b) {
     normB += b[i] * b[i];
   }
   final denom = math.sqrt(normA) * math.sqrt(normB);
-  return denom <= 1e-12 ? 0.0 : (dot / denom).clamp(-1.0, 1.0);
+  if (!denom.isFinite || denom <= 1e-12) return 0.0;
+  final ratio = dot / denom;
+  return ratio.isFinite ? ratio.clamp(-1.0, 1.0) : 0.0;
 }
 
 class VisualMatcherService {
@@ -45,152 +47,41 @@ class VisualMatcherService {
   static const String _tfliteModelId = 'mobilenet_v3_small';
   static const String _fallbackModelId = 'local_color_grid_v1';
 
-  Interpreter? _interpreter;
+  final PlatformTfliteEmbedder _embedder = PlatformTfliteEmbedder();
   Future<void>? _initFuture;
   Future<int>? _reindexFuture;
-  int _inputHeight = 224;
-  int _inputWidth = 224;
-  TensorType _inputType = TensorType.float32;
-  List<int> _outputShape = const [1, 128];
-  TensorType _outputType = TensorType.float32;
 
   String get activeModelId =>
-      _interpreter != null ? _tfliteModelId : _fallbackModelId;
+      _embedder.isLoaded ? _tfliteModelId : _fallbackModelId;
 
-  double get matchThreshold => _interpreter != null ? 0.72 : 0.80;
+  double get matchThreshold => _embedder.isLoaded ? 0.72 : 0.80;
 
-  bool get isUsingTflite => _interpreter != null;
+  bool get isUsingTflite => _embedder.isLoaded;
 
-  Future<void> initialize() => _initFuture ??= _doInitialize();
+  Future<void> initialize() => _initFuture ??= _embedder.load(_tfliteAsset);
 
-  Future<void> _doInitialize() async {
-    try {
-      final interpreter = await Interpreter.fromAsset(_tfliteAsset);
-      final inTensor = interpreter.getInputTensor(0);
-      final outTensor = interpreter.getOutputTensor(0);
-      final inputShape = inTensor.shape;
-      final outputShape = outTensor.shape;
-
-      final validInput = inputShape.length == 4 &&
-          inputShape[0] == 1 &&
-          inputShape[1] > 0 &&
-          inputShape[2] > 0 &&
-          inputShape[3] == 3 &&
-          (inTensor.type == TensorType.float32 ||
-              inTensor.type == TensorType.uint8 ||
-              inTensor.type == TensorType.int8);
-      final validOutput = outputShape.isNotEmpty &&
-          outputShape.every((d) => d > 0) &&
-          (outTensor.type == TensorType.float32 ||
-              outTensor.type == TensorType.uint8 ||
-              outTensor.type == TensorType.int8);
-
-      if (!validInput || !validOutput) {
-        interpreter.close();
-        throw const FormatException('Unsupported TFLite model tensor signature');
-      }
-
-      _interpreter = interpreter;
-      _inputHeight = inputShape[1];
-      _inputWidth = inputShape[2];
-      _inputType = inTensor.type;
-      _outputShape = List<int>.unmodifiable(outputShape);
-      _outputType = outTensor.type;
-    } catch (_) {
-      // shortcut: falls back to a deterministic local color+spatial descriptor when
-      // assets/models/mobilenet_v3_embedder.tflite is not bundled; upgrade by adding the .tflite file.
-      _interpreter = null;
-      _outputShape = const [1, 128];
-      _outputType = TensorType.float32;
-    }
-  }
-
-  /// Extracts an L2-normalized embedding vector from a local image file.
-  Future<Float32List> extractEmbedding(File imageFile) async {
+  /// Extracts an L2-normalized embedding vector from raw encoded image bytes.
+  Future<Float32List> extractEmbeddingBytes(Uint8List imageBytes) async {
     await initialize();
-    final bytes = await imageFile.readAsBytes();
-    final decoded = img.decodeImage(bytes);
+    if (imageBytes.isEmpty) {
+      throw const FormatException('Could not decode product image');
+    }
+    final img.Image? decoded;
+    try {
+      decoded = img.decodeImage(imageBytes);
+    } catch (_) {
+      throw const FormatException('Could not decode product image');
+    }
     if (decoded == null) {
       throw const FormatException('Could not decode product image');
     }
     final upright = img.bakeOrientation(decoded);
 
-    if (_interpreter != null) {
-      return _runTfliteEmbedder(upright);
+    final tfliteVec = _embedder.embed(upright, l2Normalize);
+    if (tfliteVec != null) {
+      return tfliteVec;
     }
     return extractLocalDescriptor(upright);
-  }
-
-  Float32List _runTfliteEmbedder(img.Image source) {
-    final resized = img.copyResize(
-      source,
-      width: _inputWidth,
-      height: _inputHeight,
-      interpolation: img.Interpolation.linear,
-    );
-
-    // Input tensor: [1, H, W, 3] matched to the model's declared tensor type.
-    final Object input = switch (_inputType) {
-      TensorType.uint8 => List.generate(
-          1,
-          (_) => List.generate(
-            _inputHeight,
-            (y) => List.generate(_inputWidth, (x) {
-              final p = resized.getPixel(x, y);
-              return [
-                p.r.toInt().clamp(0, 255),
-                p.g.toInt().clamp(0, 255),
-                p.b.toInt().clamp(0, 255),
-              ];
-            }),
-          ),
-        ),
-      TensorType.int8 => List.generate(
-          1,
-          (_) => List.generate(
-            _inputHeight,
-            (y) => List.generate(_inputWidth, (x) {
-              final p = resized.getPixel(x, y);
-              return [
-                p.r.toInt().clamp(0, 255) - 128,
-                p.g.toInt().clamp(0, 255) - 128,
-                p.b.toInt().clamp(0, 255) - 128,
-              ];
-            }),
-          ),
-        ),
-      _ => List.generate(
-          1,
-          (_) => List.generate(
-            _inputHeight,
-            (y) => List.generate(_inputWidth, (x) {
-              final p = resized.getPixel(x, y);
-              return [
-                (p.r / 127.5) - 1.0,
-                (p.g / 127.5) - 1.0,
-                (p.b / 127.5) - 1.0,
-              ];
-            }),
-          ),
-        ),
-    };
-
-    final totalOut = _outputShape.fold<int>(1, (a, b) => a * b);
-    if (_outputType == TensorType.float32) {
-      final List output = _outputShape.length == 1
-          ? List<double>.filled(totalOut, 0.0)
-          : List<double>.filled(totalOut, 0.0).reshape<double>(_outputShape);
-      _interpreter!.run(input, output);
-      return l2Normalize(output.flatten<double>());
-    }
-
-    final List output = _outputShape.length == 1
-        ? List<int>.filled(totalOut, 0)
-        : List<int>.filled(totalOut, 0).reshape<int>(_outputShape);
-    _interpreter!.run(input, output);
-    return l2Normalize(
-      output.flatten<int>().map((v) => v.toDouble()).toList(),
-    );
   }
 
   /// Deterministic 100% offline 128-dim descriptor:
@@ -242,9 +133,12 @@ class VisualMatcherService {
     return l2Normalize(features);
   }
 
-  /// Generates and saves the embedding for a product's local photo.
-  Future<void> indexProductPhoto(int productId, File photoFile) async {
-    final vector = await extractEmbedding(photoFile);
+  /// Generates and saves the embedding for a product's photo bytes.
+  Future<void> indexProductPhotoBytes(
+    int productId,
+    Uint8List imageBytes,
+  ) async {
+    final vector = await extractEmbeddingBytes(imageBytes);
     await AppDatabase.instance.upsertEmbedding(
       productId: productId,
       modelId: activeModelId,
@@ -277,26 +171,28 @@ class VisualMatcherService {
           indexedIds.contains(id)) {
         continue;
       }
-      final photoFile = await AppDatabase.instance.resolvePhotoFile(filename);
-      if (photoFile == null) continue;
       try {
-        await indexProductPhoto(id, photoFile);
+        final photoBytes =
+            await AppDatabase.instance.readProductPhotoBytes(filename);
+        if (photoBytes == null) continue;
+        await indexProductPhotoBytes(id, photoBytes);
         reindexed++;
       } catch (_) {
-        // Skip undecodable/corrupt photos without aborting the rest of the catalog.
+        // Skip unreadable/corrupt photos without aborting the rest of the catalog.
       }
     }
     return reindexed;
   }
 
-  /// Finds the top matching products in SQLite for a newly captured photo.
-  Future<List<VisualMatch>> findMatches(
-    File queryPhoto, {
+  /// Finds the top matching products in storage for newly captured photo bytes.
+  Future<List<VisualMatch>> findMatchesBytes(
+    Uint8List queryImageBytes, {
     int topK = 5,
   }) async {
-    final queryVector = await extractEmbedding(queryPhoto);
+    final queryVector = await extractEmbeddingBytes(queryImageBytes);
     await reindexMissingOrStaleEmbeddings();
-    final stored = await AppDatabase.instance.getEmbeddingsForModel(activeModelId);
+    final stored =
+        await AppDatabase.instance.getEmbeddingsForModel(activeModelId);
     if (stored.isEmpty) return [];
 
     final scored = <({int productId, double score})>[];
@@ -310,7 +206,8 @@ class VisualMatcherService {
 
     final results = <VisualMatch>[];
     for (final candidate in scored.take(topK)) {
-      final product = await AppDatabase.instance.getProductById(candidate.productId);
+      final product =
+          await AppDatabase.instance.getProductById(candidate.productId);
       if (product != null) {
         results.add(VisualMatch(product: product, similarity: candidate.score));
       }

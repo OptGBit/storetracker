@@ -1,11 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../data/app_database.dart';
 import '../models/models.dart';
+import '../services/app_settings_service.dart';
+import '../theme/inventory_colors.dart';
+import '../utils/friendly_error.dart';
 import 'product_form_screen.dart';
 
 class ProductDetailScreen extends StatefulWidget {
@@ -18,21 +19,33 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
-  final _currency = NumberFormat.simpleCurrency();
   final _dateTimeFmt = DateFormat('MMM d, y • h:mm a');
   final _dateFmt = DateFormat('MMM d, y');
 
   Product? _product;
-  File? _photoFile;
+  Uint8List? _photoBytes;
   List<StockTransaction> _transactions = const [];
   bool _loading = true;
   bool _adjusting = false;
   String? _error;
+  ScaffoldMessengerState? _messenger;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    _messenger?.hideCurrentSnackBar();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -43,8 +56,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         if (mounted) Navigator.of(context).pop(true);
         return;
       }
-      final photo =
-          await AppDatabase.instance.resolvePhotoFile(product.photoFilename);
+      final photoBytes = await AppDatabase.instance
+          .readProductPhotoBytes(product.photoFilename);
       final txs = await AppDatabase.instance.getTransactions(
         productId: widget.productId,
         limit: 15,
@@ -52,7 +65,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       if (!mounted) return;
       setState(() {
         _product = product;
-        _photoFile = photo;
+        _photoBytes = photoBytes;
         _transactions = txs;
         _error = null;
         _loading = false;
@@ -60,13 +73,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Failed to load product: $e';
+        _error = friendlyError(e, 'Could not load product details.');
         _loading = false;
       });
     }
   }
 
-  Future<void> _quickAdjust(int delta) async {
+  Future<void> _quickAdjust(int delta, {bool showUndo = true}) async {
     final product = _product;
     if (product == null || _adjusting) return;
     if (delta < 0 && product.quantity == 0) return;
@@ -74,17 +87,40 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     setState(() => _adjusting = true);
     try {
       await HapticFeedback.lightImpact();
-      await AppDatabase.instance.adjustStock(
+      final beforeQty = product.quantity;
+      final updated = await AppDatabase.instance.adjustStock(
         productId: product.id!,
         delta: delta,
         type: delta > 0 ? StockMovementType.restock : StockMovementType.sale,
         note: 'Quick ${delta > 0 ? '+' : ''}$delta adjustment',
       );
+      final appliedDelta = updated.quantity - beforeQty;
       await _load();
+      if (mounted && showUndo && appliedDelta != 0) {
+        final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
+        messenger?.hideCurrentSnackBar();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Stock adjusted (${appliedDelta > 0 ? '+$appliedDelta' : '$appliedDelta'})',
+            ),
+            duration: const Duration(seconds: 3),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                if (!mounted) return;
+                _quickAdjust(-appliedDelta, showUndo: false);
+              },
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Stock update failed: $e')),
+        (_messenger ?? ScaffoldMessenger.maybeOf(context))?.showSnackBar(
+          SnackBar(
+            content: Text(friendlyError(e, 'Could not update stock.')),
+          ),
         );
       }
     } finally {
@@ -115,10 +151,24 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         note: result.note,
       );
       await _load();
+      if (mounted) {
+        final sign = result.delta > 0 ? '+' : '';
+        final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
+        messenger?.hideCurrentSnackBar();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Logged ${result.type.label} ($sign${result.delta})',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not log movement: $e')),
+        (_messenger ?? ScaffoldMessenger.maybeOf(context))?.showSnackBar(
+          SnackBar(
+            content: Text(friendlyError(e, 'Could not log stock movement.')),
+          ),
         );
       }
     } finally {
@@ -157,8 +207,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         if (mounted) Navigator.of(context).pop(true);
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Delete failed: $e')),
+          (_messenger ?? ScaffoldMessenger.maybeOf(context))?.showSnackBar(
+            SnackBar(
+              content: Text(friendlyError(e, 'Could not delete product.')),
+            ),
           );
         }
       }
@@ -205,10 +257,20 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       );
     }
     final p = _product!;
-    final statusColor = switch (p.stockStatus) {
-      StockStatus.outOfStock => cs.error,
-      StockStatus.lowStock => Colors.orange.shade700,
-      StockStatus.inStock => Colors.green.shade700,
+    final invColors = InventoryColors.of(context);
+    final (statusColor, statusBg) = switch (p.stockStatus) {
+      StockStatus.outOfStock => (
+          invColors.outOfStock,
+          invColors.outOfStockContainer,
+        ),
+      StockStatus.lowStock => (
+          invColors.lowStock,
+          invColors.lowStockContainer,
+        ),
+      StockStatus.inStock => (
+          invColors.inStock,
+          invColors.inStockContainer,
+        ),
     };
     final statusLabel = switch (p.stockStatus) {
       StockStatus.outOfStock => 'Out of Stock',
@@ -239,64 +301,112 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-          children: [
-            // Product photo
-            Container(
-              height: 220,
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: _photoFile != null
-                  ? Image.file(
-                      _photoFile!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Icon(
-                        Icons.inventory_2_outlined,
-                        size: 64,
-                        color: cs.onSurfaceVariant,
+      body: ListenableBuilder(
+        listenable: AppSettingsService.instance,
+        builder: (context, _) {
+          final settings = AppSettingsService.instance;
+          return RefreshIndicator(
+            onRefresh: _load,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                  children: [
+                    // Product photo (enlarged hero view for scanned/found items)
+                    Container(
+                      height: 280,
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                    )
-                  : Icon(Icons.inventory_2_outlined,
-                      size: 64, color: cs.onSurfaceVariant),
-            ),
-            const SizedBox(height: 16),
+                      clipBehavior: Clip.antiAlias,
+                      child: _photoBytes != null
+                          ? Image.memory(
+                              _photoBytes!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Icon(
+                                Icons.inventory_2_outlined,
+                                size: 64,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            )
+                          : Icon(Icons.inventory_2_outlined,
+                              size: 64, color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 16),
 
-            // Header & stock status
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(p.name,
-                          style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 4),
-                      Text(
-                        'SKU: ${p.sku}${p.barcode != null ? '  •  Barcode: ${p.barcode}' : ''}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Chip(
-                  label: Text(
-                    statusLabel,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-                  backgroundColor: statusColor,
-                  side: BorderSide.none,
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+                    // Header & stock status
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p.name,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .headlineSmall),
+                              const SizedBox(height: 4),
+                              Text(
+                                'SKU: ${p.sku}${p.barcode != null ? '  •  Barcode: ${p.barcode}' : ''}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Chip(
+                          label: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              color: statusColor,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                          backgroundColor: statusBg,
+                          side: BorderSide.none,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Prominent hero Retail Price callout
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            settings.formatCurrency(p.retailPrice),
+                            maxLines: 1,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: cs.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                        Text(
+                          'Retail Price',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
 
             // Quick +/- stock stepper card (one-handed friendly)
             Card(
@@ -308,6 +418,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton.filledTonal(
+                          tooltip: 'Decrease stock',
                           iconSize: 32,
                           onPressed: !_adjusting && p.quantity > 0
                               ? () => _quickAdjust(-1)
@@ -321,7 +432,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               style: Theme.of(context)
                                   .textTheme
                                   .displaySmall
-                                  ?.copyWith(fontWeight: FontWeight.bold),
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                             ),
                             Text(
                               'Units on hand (Min: ${p.minStock})',
@@ -330,6 +446,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           ],
                         ),
                         IconButton.filled(
+                          tooltip: 'Increase stock',
                           iconSize: 32,
                           onPressed: !_adjusting ? () => _quickAdjust(1) : null,
                           icon: const Icon(Icons.add),
@@ -360,11 +477,19 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     _InfoRow('Category', p.categoryName ?? 'Uncategorized'),
                     _InfoRow('Supplier',
                         p.supplier.isEmpty ? 'Not specified' : p.supplier),
-                    _InfoRow('Cost Price', _currency.format(p.costPrice)),
-                    _InfoRow('Retail Price', _currency.format(p.retailPrice)),
+                    _InfoRow('Cost Price', settings.formatCurrency(p.costPrice)),
+                    _InfoRow(
+                        'Retail Price', settings.formatCurrency(p.retailPrice)),
+                    _InfoRow(
+                      'Unit Profit',
+                      settings.formatCurrency(p.unitProfit),
+                      valueColor: p.unitProfit < 0
+                          ? invColors.outOfStock
+                          : invColors.inStock,
+                    ),
                     _InfoRow(
                       'Total Stock Value',
-                      _currency.format(p.inventoryValue),
+                      settings.formatCurrency(p.inventoryValue),
                     ),
                     _InfoRow('Storage Location', p.formattedLocation),
                     if (p.expirationDate != null)
@@ -373,9 +498,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         '${_dateFmt.format(p.expirationDate!)}'
                             '${p.isExpired() ? ' (EXPIRED)' : p.isExpiringSoon() ? ' (Expiring Soon)' : ''}',
                         valueColor: p.isExpired()
-                            ? cs.error
+                            ? invColors.outOfStock
                             : p.isExpiringSoon()
-                                ? Colors.orange.shade800
+                                ? invColors.lowStock
                                 : null,
                       ),
                     _InfoRow('Last Updated', _dateTimeFmt.format(p.updatedAt)),
@@ -412,41 +537,55 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 ),
               )
             else
-              for (final tx in _transactions)
-                Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: tx.delta >= 0
-                          ? Colors.green.withValues(alpha: 0.15)
-                          : cs.error.withValues(alpha: 0.15),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            '${tx.delta >= 0 ? '+' : ''}${tx.delta}',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: tx.delta >= 0
-                                  ? Colors.green.shade800
-                                  : cs.error,
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < _transactions.length; i++) ...[
+                      if (i > 0) const Divider(height: 1),
+                      ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: _transactions[i].delta >= 0
+                              ? invColors.inStockContainer
+                              : invColors.outOfStockContainer,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${_transactions[i].delta >= 0 ? '+' : ''}${_transactions[i].delta}',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                  color: _transactions[i].delta >= 0
+                                      ? invColors.inStock
+                                      : invColors.outOfStock,
+                                ),
+                              ),
                             ),
                           ),
                         ),
+                        title: Text(
+                          '${_transactions[i].type.label}  •  New Qty: ${_transactions[i].resultingQuantity}',
+                        ),
+                        subtitle: Text(
+                          '${_dateTimeFmt.format(_transactions[i].createdAt)}'
+                          '${_transactions[i].note.isNotEmpty ? '\n${_transactions[i].note}' : ''}',
+                        ),
                       ),
-                    ),
-                    title: Text(
-                      '${tx.type.label}  •  New Qty: ${tx.resultingQuantity}',
-                    ),
-                    subtitle: Text(
-                      '${_dateTimeFmt.format(tx.createdAt)}'
-                      '${tx.note.isNotEmpty ? '\n${tx.note}' : ''}',
-                    ),
-                  ),
+                    ],
+                  ],
                 ),
-          ],
-        ),
+              ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -532,6 +671,7 @@ class _StockMovementSheetState extends State<_StockMovementSheet> {
           TextField(
             controller: _qtyCtrl,
             keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             decoration: InputDecoration(
               labelText: _isPositive ? 'Quantity to Add' : 'Quantity to Remove',
               errorText: _errorText,
@@ -591,6 +731,7 @@ class _InfoRow extends StatelessWidget {
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w600,
                     color: valueColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
             ),
           ),

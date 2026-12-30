@@ -101,8 +101,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Scaffold(
-      body: SafeArea(
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
@@ -116,28 +118,38 @@ class _PinLockScreenState extends State<PinLockScreen> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(6, (i) {
-                    final filled = i < _entered.length;
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 6),
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: filled ? cs.primary : cs.surfaceContainerHighest,
-                        border: Border.all(color: cs.outlineVariant),
-                      ),
-                    );
-                  }),
+                Semantics(
+                  label: '${_entered.length} of 6 digits entered',
+                  child: ExcludeSemantics(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(6, (i) {
+                        final filled = i < _entered.length;
+                        return Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 6),
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: filled
+                                ? cs.primary
+                                : cs.surfaceContainerHighest,
+                            border: Border.all(color: cs.outlineVariant),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
                   height: 20,
-                  child: _error != null
-                      ? Text(_error!, style: TextStyle(color: cs.error))
-                      : null,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: _error != null
+                        ? Text(_error!, style: TextStyle(color: cs.error))
+                        : const SizedBox.shrink(),
+                  ),
                 ),
                 const SizedBox(height: 24),
                 for (final row in const [
@@ -174,6 +186,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
                       width: 72,
                       height: 56,
                       child: IconButton(
+                        tooltip: 'Backspace',
                         onPressed: _isCoolingDown ? null : _onBackspace,
                         icon: const Icon(Icons.backspace_outlined),
                       ),
@@ -192,6 +205,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
                       width: 72,
                       height: 56,
                       child: IconButton.filled(
+                        tooltip: 'Submit PIN',
                         onPressed: !_isCoolingDown && _entered.length >= 4
                             ? _onSubmit
                             : null,
@@ -204,6 +218,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

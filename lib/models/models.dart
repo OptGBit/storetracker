@@ -206,7 +206,8 @@ class Product {
         'bin': bin.trim(),
         'expiration_date': expirationDate?.toIso8601String().split('T').first,
         'notes': notes.trim(),
-        'photo_filename': photoFilename,
+        'photo_filename':
+            photoFilename?.trim().isEmpty == true ? null : photoFilename?.trim(),
         'created_at': createdAt.toIso8601String(),
         'updated_at': updatedAt.toIso8601String(),
       };

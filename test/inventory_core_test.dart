@@ -1,10 +1,18 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:storetracker/data/app_database.dart';
+import 'package:storetracker/data/app_database_web.dart' as web_db;
 import 'package:storetracker/models/models.dart';
 import 'package:storetracker/services/app_settings_service.dart';
 import 'package:storetracker/services/backup_export_service.dart';
+import 'package:storetracker/services/backup_web.dart' as web_backup;
 import 'package:storetracker/services/visual_matcher_service.dart';
+import 'package:storetracker/utils/friendly_error.dart';
 
 void main() {
   group('VisualMatcherService math', () {
@@ -128,6 +136,298 @@ void main() {
 
       final ok = base.copyWith(quantity: 10);
       expect(ok.stockStatus, StockStatus.inStock);
+    });
+  });
+
+  group('Web AppDatabase parity & backup/restore', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      web_db.AppDatabase.instance.resetForTest();
+    });
+
+    test('CRUD, UNIQUE constraints, stock audit log, photo & embedding cleanup, and cascade delete', () async {
+      final db = web_db.AppDatabase.instance;
+      final cats = await db.getCategories();
+      expect(cats.length, 5);
+      expect(() => db.getOrCreateCategory('   '), throwsArgumentError);
+
+      final now = DateTime(2026, 12, 30, 10, 0);
+      final photo1 = await db.saveProductPhotoBytes(Uint8List.fromList([1, 2, 3]));
+      final photo2 = await db.saveProductPhotoBytes(Uint8List.fromList([4, 5, 6]));
+      expect(photo1, isNot(photo2));
+
+      final id = await db.insertProduct(Product(
+        name: 'Arabica Beans',
+        sku: 'COF-001',
+        barcode: '123456789012',
+        categoryId: cats.first.id,
+        quantity: 10,
+        minStock: 5,
+        costPrice: 5.0,
+        retailPrice: 12.0,
+        photoFilename: photo1,
+        createdAt: now,
+        updatedAt: now,
+      ));
+
+      // Duplicate SKU and barcode must throw UNIQUE errors.
+      await expectLater(
+        () => db.insertProduct(Product(
+          name: 'Dup SKU',
+          sku: 'COF-001',
+          createdAt: now,
+          updatedAt: now,
+        )),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        () => db.insertProduct(Product(
+          name: 'Dup Barcode',
+          sku: 'COF-002',
+          barcode: '123456789012',
+          createdAt: now,
+          updatedAt: now,
+        )),
+        throwsA(isA<StateError>()),
+      );
+
+      await db.upsertEmbedding(
+        productId: id,
+        modelId: 'local_color_grid_v1',
+        vector: Float32List.fromList([1.0, 0.0]),
+      );
+      expect((await db.getEmbeddingsForModel('local_color_grid_v1')).length, 1);
+
+      // Update quantity + clear photo -> logs adjustment, deletes old photo & embedding.
+      final loaded = (await db.getProductById(id))!;
+      await db.updateProduct(loaded.copyWith(quantity: 4, clearPhoto: true));
+      final txs = await db.getTransactions(productId: id);
+      expect(txs.length, 2);
+      expect(txs.first.type, StockMovementType.adjustment);
+      expect(txs.first.delta, -6);
+      expect(await db.readProductPhotoBytes(photo1), isNull);
+      expect(await db.getEmbeddingsForModel('local_color_grid_v1'), isEmpty);
+
+      // Adjust stock clamps to 0.
+      final adjusted = await db.adjustStock(
+        productId: id,
+        delta: -99,
+        type: StockMovementType.sale,
+      );
+      expect(adjusted.quantity, 0);
+
+      // Delete cascades transactions and embeddings.
+      await db.deleteProduct(id);
+      expect(await db.getProductById(id), isNull);
+      expect(await db.getTransactions(productId: id), isEmpty);
+    });
+
+    test('updateProduct photo removal succeeds cleanly even when photo file is already missing', () async {
+      final db = web_db.AppDatabase.instance;
+      final now = DateTime(2026, 12, 30, 10, 0);
+      final photoName =
+          await db.saveProductPhotoBytes(Uint8List.fromList([10, 20, 30]));
+      final id = await db.insertProduct(Product(
+        name: 'Missing Photo Item',
+        sku: 'MP-01',
+        quantity: 2,
+        photoFilename: photoName,
+        createdAt: now,
+        updatedAt: now,
+      ));
+      await db.upsertEmbedding(
+        productId: id,
+        modelId: 'local_color_grid_v1',
+        vector: Float32List.fromList([0.6, 0.8]),
+      );
+
+      // Simulate already-missing photo file before updateProduct clears photoFilename.
+      await db.deletePhotoFile(photoName);
+      expect(await db.readProductPhotoBytes(photoName), isNull);
+
+      final loaded = (await db.getProductById(id))!;
+      await db.updateProduct(loaded.copyWith(clearPhoto: true));
+
+      final updated = (await db.getProductById(id))!;
+      expect(updated.photoFilename, isNull);
+      expect(await db.getEmbeddingsForModel('local_color_grid_v1'), isEmpty);
+    });
+
+    test('Web backup ZIP restore validates archive and rolls back on corrupt snapshot', () async {
+      final db = web_db.AppDatabase.instance;
+      final backup = web_backup.BackupExportService.instance;
+      final now = DateTime(2026, 12, 30, 10, 0);
+
+      final photoName = await db.saveProductPhotoBytes(Uint8List.fromList([9, 8, 7]));
+      await db.insertProduct(Product(
+        name: 'Keep Me',
+        sku: 'KEEP-1',
+        quantity: 3,
+        photoFilename: photoName,
+        createdAt: now,
+        updatedAt: now,
+      ));
+
+      // Reject corrupt ZIP bytes.
+      await expectLater(
+        () => backup.restoreFromBackupZipBytes(Uint8List.fromList([1, 2, 3])),
+        throwsFormatException,
+      );
+
+      // Reject zip-slip path traversal.
+      final slipArchive = Archive()
+        ..addFile(ArchiveFile('../evil.txt', 4, utf8.encode('evil')))
+        ..addFile(ArchiveFile('storetracker_web.json', 2, utf8.encode('{}')));
+      final slipBytes = Uint8List.fromList(ZipEncoder().encode(slipArchive)!);
+      await expectLater(
+        () => backup.restoreFromBackupZipBytes(slipBytes),
+        throwsFormatException,
+      );
+
+      // Reject mobile SQLite ZIP cleanly.
+      final mobileArchive = Archive()
+        ..addFile(ArchiveFile('storetracker.db', 16, utf8.encode('SQLite format 3\x00')));
+      final mobileBytes = Uint8List.fromList(ZipEncoder().encode(mobileArchive)!);
+      await expectLater(
+        () => backup.restoreFromBackupZipBytes(mobileBytes),
+        throwsFormatException,
+      );
+
+      // Reject non-UTF8 JSON inside backup ZIP cleanly.
+      final nonUtf8Archive = Archive()
+        ..addFile(ArchiveFile('storetracker_web.json', 3, [0xFF, 0xFE, 0xFD]));
+      final nonUtf8Bytes =
+          Uint8List.fromList(ZipEncoder().encode(nonUtf8Archive)!);
+      await expectLater(
+        () => backup.restoreFromBackupZipBytes(nonUtf8Bytes),
+        throwsFormatException,
+      );
+
+      // Reject corrupt product entry inside JSON and verify existing data is preserved.
+      final badJsonArchive = Archive()
+        ..addFile(ArchiveFile(
+          'storetracker_web.json',
+          utf8.encode('{"categories":[],"products":[{"id":1}]}').length,
+          utf8.encode('{"categories":[],"products":[{"id":1}]}'),
+        ));
+      final badJsonBytes =
+          Uint8List.fromList(ZipEncoder().encode(badJsonArchive)!);
+      await expectLater(
+        () => backup.restoreFromBackupZipBytes(badJsonBytes),
+        throwsA(anything),
+      );
+      final stillThere = await db.getProducts();
+      expect(stillThere.length, 1);
+      expect(stillThere.first.sku, 'KEEP-1');
+      expect(await db.readProductPhotoBytes(photoName), isNotNull);
+
+      // Valid Web backup ZIP restores cleanly.
+      final snapshot = await db.exportWebSnapshot();
+      final photos = await db.exportWebPhotos();
+      final validArchive = Archive();
+      final jsonBytes = utf8.encode(jsonEncode(snapshot));
+      validArchive.addFile(
+        ArchiveFile('storetracker_web.json', jsonBytes.length, jsonBytes),
+      );
+      for (final e in photos.entries) {
+        validArchive.addFile(
+          ArchiveFile('product_images/${e.key}', e.value.length, e.value),
+        );
+      }
+      final validZip = Uint8List.fromList(ZipEncoder().encode(validArchive)!);
+
+      await db.deleteProduct(stillThere.first.id!);
+      expect(await db.getProducts(), isEmpty);
+
+      await backup.restoreFromBackupZipBytes(validZip);
+      final restored = await db.getProducts();
+      expect(restored.length, 1);
+      expect(restored.first.sku, 'KEEP-1');
+      expect(await db.readProductPhotoBytes(photoName), isNotNull);
+    });
+  });
+
+  group('friendlyError helper', () {
+    test('formats known exception types cleanly without raw stack/prefixes', () {
+      expect(
+        friendlyError(const FormatException('Invalid backup ZIP')),
+        'Invalid backup ZIP',
+      );
+      expect(
+        friendlyError(StateError('Browser storage is full')).toLowerCase(),
+        contains('storage is full'),
+      );
+      expect(
+        friendlyError(StateError('UNIQUE constraint failed: products.sku'))
+            .toLowerCase(),
+        contains('sku'),
+      );
+      expect(
+        friendlyError(StateError('UNIQUE constraint failed: products.barcode'))
+            .toLowerCase(),
+        contains('barcode'),
+      );
+      expect(
+        friendlyError(StateError('UNIQUE constraint failed: categories.name'))
+            .toLowerCase(),
+        contains('category'),
+      );
+      expect(
+        friendlyError(Exception('opaque internal'), 'Custom fallback.'),
+        'Custom fallback.',
+      );
+    });
+  });
+
+  group('Multi-currency settings & formatting', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await AppSettingsService.instance.load();
+    });
+
+    test('formats 2-decimal (USD, PHP, EUR) and 0-decimal (JPY, VND) currencies', () async {
+      final settings = AppSettingsService.instance;
+      expect(settings.currencyCode, 'USD');
+      expect(settings.currencySymbol, '\$');
+      expect(settings.formatCurrency(1234.5), '\$1,234.50');
+      expect(settings.formatCompactCurrency(1500), '\$1.5K');
+
+      await settings.setCurrencyCode('PHP');
+      expect(settings.currencyCode, 'PHP');
+      expect(settings.currencySymbol, '₱');
+      expect(settings.formatCurrency(99.95), '₱99.95');
+      expect(settings.formatCompactCurrency(2500), '₱2.5K');
+
+      await settings.setCurrencyCode('EUR');
+      expect(settings.currencySymbol, '€');
+      expect(settings.formatCurrency(42), '€42.00');
+      expect(settings.formatCompactCurrency(1200), '€1.2K');
+
+      await settings.setCurrencyCode('JPY');
+      expect(settings.currency.decimalDigits, 0);
+      expect(settings.formatCurrency(1500), '¥1,500');
+      expect(settings.formatCompactCurrency(15000), '¥15K');
+
+      await settings.setCurrencyCode('VND');
+      expect(settings.currency.decimalDigits, 0);
+      expect(settings.formatCurrency(25000), '₫25,000');
+      expect(settings.formatCompactCurrency(25000), '₫25K');
+
+      // Handles negative numbers (e.g. negative unitProfit) and non-finite guards.
+      await settings.setCurrencyCode('USD');
+      expect(settings.formatCurrency(-12.5), '-\$12.50');
+      expect(settings.formatCompactCurrency(-1500), '-\$1.5K');
+      expect(settings.formatCurrency(double.nan), '\$0.00');
+      expect(settings.formatCompactCurrency(double.infinity), '\$0.0');
+
+      // Persists across reload and rejects invalid codes.
+      await settings.setCurrencyCode('VND');
+      await settings.load();
+      expect(settings.currencyCode, 'VND');
+      await expectLater(
+        () => settings.setCurrencyCode('INVALID'),
+        throwsArgumentError,
+      );
     });
   });
 }
