@@ -4,6 +4,15 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.7.0] - 2026-12-30
+
+### Added
+- **Scanner-to-Calculator Integration (`Scan to Add` / `Add to Calc`):**
+  - **Auto-Add on Scan:** Scanning a product barcode automatically looks up its retail price and adds it to the calculator's running total (via shared `ScanCartService`).
+  - **Scanned Items List:** Displays a scrollable list right inside the **Calculator** tab with each product's name, unit price, quantity, line total, and `-` / `+` quantity controls (re-scanning the same item increments its quantity automatically).
+  - **Clear All Button:** Resets the entire scanned items list and calculator total back to `0.00` for the next session.
+  - **Audio, Haptic & Toast Feedback:** Plays a short confirmation sound (`SystemSound.click`), triggers haptic feedback, and shows a quick toast with the item name, price, quantity, and updated total.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

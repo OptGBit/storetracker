@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_settings_service.dart';
+import '../services/scan_cart_service.dart';
+import 'scanner_screen.dart';
 
 /// Pure-Dart stateful calculator engine (also unit-tested).
 class CalculatorEngine {
@@ -149,124 +151,334 @@ class CalculatorScreen extends StatefulWidget {
 
 class _CalculatorScreenState extends State<CalculatorScreen> {
   final _engine = CalculatorEngine();
+  bool _manualMode = false;
 
   void _press(VoidCallback action) {
-    setState(action);
+    setState(() {
+      if (!_manualMode && ScanCartService.instance.items.isNotEmpty) {
+        _engine.clear();
+        _engine.inputDigit(
+          CalculatorEngine._formatNumber(ScanCartService.instance.total),
+        );
+        _manualMode = true;
+      }
+      action();
+    });
+  }
+
+  void _clearAll() {
+    ScanCartService.instance.clearAll();
+    setState(() {
+      _engine.clear();
+      _manualMode = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Cleared scanned items and reset total to 0.00'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _openScannerForCalc() async {
+    setState(() => _manualMode = false);
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const ScannerScreen(initialAddToCalculator: true),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final symbol = AppSettingsService.instance.currencySymbol.trim();
-    final body = SafeArea(
-      top: widget.showAppBar,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            children: [
-              Expanded(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 16,
-                  ),
-                  alignment: Alignment.bottomRight,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (_engine.expression.isNotEmpty)
-                        Text(
-                          _engine.expression,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(
-                                color: cs.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+    final cart = ScanCartService.instance;
+    final settings = AppSettingsService.instance;
+    final body = ListenableBuilder(
+      listenable: Listenable.merge([cart, settings]),
+      builder: (context, _) {
+        final symbol = settings.currencySymbol.trim();
+        final hasItems = cart.items.isNotEmpty;
+        final displayText = (!hasItems || _manualMode)
+            ? (_engine.hasError ? _engine.display : '$symbol ${_engine.display}')
+            : settings.formatCurrency(cart.total);
+
+        return SafeArea(
+          top: widget.showAppBar,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                children: [
+                  // Action bar: Scan Item + Clear All
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _openScannerForCalc,
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: const Text('Scan to Add'),
+                          ),
                         ),
-                      const SizedBox(height: 8),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          _engine.hasError
-                              ? _engine.display
-                              : '$symbol ${_engine.display}',
-                          style: Theme.of(context)
-                              .textTheme
-                              .displayMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color:
-                                    _engine.hasError ? cs.error : cs.onSurface,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: (hasItems || _engine.display != '0')
+                              ? _clearAll
+                              : null,
+                          icon: const Icon(Icons.delete_sweep_outlined),
+                          label: const Text('Clear All'),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+
+                  // Scanned items scrollable list
+                  Expanded(
+                    flex: hasItems ? 3 : 1,
+                    child: hasItems
+                        ? Card(
+                            margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        'Scanned Items (${cart.totalItemCount})',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge,
+                                      ),
+                                      const Spacer(),
+                                      if (_manualMode)
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          onPressed: () => setState(
+                                            () => _manualMode = false,
+                                          ),
+                                          child: const Text('Show Total'),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const Divider(height: 1),
+                                Expanded(
+                                  child: ListView.separated(
+                                    itemCount: cart.items.length,
+                                    separatorBuilder: (_, __) =>
+                                        const Divider(height: 1),
+                                    itemBuilder: (context, i) {
+                                      final item = cart.items[i];
+                                      return ListTile(
+                                        dense: true,
+                                        contentPadding:
+                                            const EdgeInsets.fromLTRB(
+                                          12,
+                                          2,
+                                          4,
+                                          2,
+                                        ),
+                                        title: Text(
+                                          item.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: Text(
+                                          '${settings.formatCurrency(item.unitPrice)} × ${item.quantity} = ${settings.formatCurrency(item.lineTotal)}',
+                                          style: const TextStyle(
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            IconButton(
+                                              tooltip: 'Decrease quantity',
+                                              iconSize: 20,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: const Icon(
+                                                Icons.remove_circle_outline,
+                                              ),
+                                              onPressed: () => cart
+                                                  .decrementItem(item.key),
+                                            ),
+                                            Text(
+                                              '${item.quantity}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Increase quantity',
+                                              iconSize: 20,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: const Icon(
+                                                Icons.add_circle_outline,
+                                              ),
+                                              onPressed: () => cart
+                                                  .incrementItem(item.key),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Center(
+                            child: Text(
+                              'Tap "Scan to Add" to auto-sum products here',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: cs.onSurfaceVariant),
+                            ),
+                          ),
+                  ),
+
+                  // Display readout
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    alignment: Alignment.bottomRight,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (_manualMode && _engine.expression.isNotEmpty)
+                          Text(
+                            _engine.expression,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          )
+                        else if (hasItems && !_manualMode)
+                          Text(
+                            'Total (${cart.totalItemCount} item${cart.totalItemCount == 1 ? '' : 's'})',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        const SizedBox(height: 2),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            displayText,
+                            style: Theme.of(context)
+                                .textTheme
+                                .displaySmall
+                                ?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: _engine.hasError && _manualMode
+                                      ? cs.error
+                                      : cs.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    child: Column(
+                      children: [
+                        _row([
+                          _btn('C', () => _press(_engine.clear),
+                              bg: cs.errorContainer, fg: cs.onErrorContainer),
+                          _btn('⌫', () => _press(_engine.backspace),
+                              bg: cs.surfaceContainerHighest),
+                          _btn('%', () => _press(_engine.percent),
+                              bg: cs.surfaceContainerHighest),
+                          _btn(
+                              '÷',
+                              () => _press(() => _engine.inputOperator('÷')),
+                              bg: cs.primaryContainer,
+                              fg: cs.onPrimaryContainer),
+                        ]),
+                        _row([
+                          _btn('7', () => _press(() => _engine.inputDigit('7'))),
+                          _btn('8', () => _press(() => _engine.inputDigit('8'))),
+                          _btn('9', () => _press(() => _engine.inputDigit('9'))),
+                          _btn(
+                              '×',
+                              () => _press(() => _engine.inputOperator('×')),
+                              bg: cs.primaryContainer,
+                              fg: cs.onPrimaryContainer),
+                        ]),
+                        _row([
+                          _btn('4', () => _press(() => _engine.inputDigit('4'))),
+                          _btn('5', () => _press(() => _engine.inputDigit('5'))),
+                          _btn('6', () => _press(() => _engine.inputDigit('6'))),
+                          _btn(
+                              '−',
+                              () => _press(() => _engine.inputOperator('−')),
+                              bg: cs.primaryContainer,
+                              fg: cs.onPrimaryContainer),
+                        ]),
+                        _row([
+                          _btn('1', () => _press(() => _engine.inputDigit('1'))),
+                          _btn('2', () => _press(() => _engine.inputDigit('2'))),
+                          _btn('3', () => _press(() => _engine.inputDigit('3'))),
+                          _btn(
+                              '+',
+                              () => _press(() => _engine.inputOperator('+')),
+                              bg: cs.primaryContainer,
+                              fg: cs.onPrimaryContainer),
+                        ]),
+                        _row([
+                          _btn('±', () => _press(_engine.toggleSign)),
+                          _btn('0', () => _press(() => _engine.inputDigit('0'))),
+                          _btn('.', () => _press(() => _engine.inputDigit('.'))),
+                          _btn('=', () => _press(_engine.equals),
+                              bg: cs.primary, fg: cs.onPrimary),
+                        ]),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  children: [
-                    _row([
-                      _btn('C', () => _press(_engine.clear),
-                          bg: cs.errorContainer, fg: cs.onErrorContainer),
-                      _btn('⌫', () => _press(_engine.backspace),
-                          bg: cs.surfaceContainerHighest),
-                      _btn('%', () => _press(_engine.percent),
-                          bg: cs.surfaceContainerHighest),
-                      _btn('÷', () => _press(() => _engine.inputOperator('÷')),
-                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                    ]),
-                    _row([
-                      _btn('7', () => _press(() => _engine.inputDigit('7'))),
-                      _btn('8', () => _press(() => _engine.inputDigit('8'))),
-                      _btn('9', () => _press(() => _engine.inputDigit('9'))),
-                      _btn('×', () => _press(() => _engine.inputOperator('×')),
-                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                    ]),
-                    _row([
-                      _btn('4', () => _press(() => _engine.inputDigit('4'))),
-                      _btn('5', () => _press(() => _engine.inputDigit('5'))),
-                      _btn('6', () => _press(() => _engine.inputDigit('6'))),
-                      _btn('−', () => _press(() => _engine.inputOperator('−')),
-                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                    ]),
-                    _row([
-                      _btn('1', () => _press(() => _engine.inputDigit('1'))),
-                      _btn('2', () => _press(() => _engine.inputDigit('2'))),
-                      _btn('3', () => _press(() => _engine.inputDigit('3'))),
-                      _btn('+', () => _press(() => _engine.inputOperator('+')),
-                          bg: cs.primaryContainer, fg: cs.onPrimaryContainer),
-                    ]),
-                    _row([
-                      _btn('±', () => _press(_engine.toggleSign)),
-                      _btn('0', () => _press(() => _engine.inputDigit('0'))),
-                      _btn('.', () => _press(() => _engine.inputDigit('.'))),
-                      _btn('=', () => _press(_engine.equals),
-                          bg: cs.primary, fg: cs.onPrimary),
-                    ]),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (!widget.showAppBar) return body;
     return Scaffold(
@@ -276,11 +488,11 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   }
 
   Widget _row(List<Widget> children) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Row(
           children: [
             for (var i = 0; i < children.length; i++) ...[
-              if (i > 0) const SizedBox(width: 10),
+              if (i > 0) const SizedBox(width: 8),
               Expanded(child: children[i]),
             ],
           ],
@@ -290,7 +502,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Widget _btn(String label, VoidCallback onTap, {Color? bg, Color? fg}) {
     final cs = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 60,
+      height: 50,
       child: FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: bg ?? cs.surfaceContainerLow,
@@ -300,7 +512,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
             borderRadius: BorderRadius.circular(14),
           ),
           textStyle: const TextStyle(
-            fontSize: 22,
+            fontSize: 20,
             fontWeight: FontWeight.w600,
           ),
         ),

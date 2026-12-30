@@ -10,6 +10,7 @@ import 'package:storetracker/data/app_database_web.dart' as web_db;
 import 'package:storetracker/models/models.dart';
 import 'package:storetracker/screens/calculator_screen.dart';
 import 'package:storetracker/services/app_settings_service.dart';
+import 'package:storetracker/services/scan_cart_service.dart';
 import 'package:storetracker/services/backup_export_service.dart';
 import 'package:storetracker/services/backup_web.dart' as web_backup;
 import 'package:storetracker/services/local_sync_merge.dart';
@@ -559,6 +560,49 @@ void main() {
       calc.clear();
       expect(calc.hasError, isFalse);
       expect(calc.display, '0');
+    });
+  });
+
+  group('ScanCartService', () {
+    setUp(() => ScanCartService.instance.clearAll());
+
+    test('auto-adds products, increments duplicates, and clears total to 0', () {
+      final now = DateTime(2026, 12, 30, 10, 0);
+      final milk = Product(
+        id: 1,
+        name: 'Fresh Milk',
+        sku: 'MLK-1',
+        retailPrice: 3.5,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final bread = Product(
+        id: 2,
+        name: 'Bread',
+        sku: 'BRD-1',
+        retailPrice: 2.0,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final cart = ScanCartService.instance;
+      cart.addProduct(milk);
+      cart.addProduct(bread);
+      final milkAgain = cart.addProduct(milk);
+
+      expect(cart.items.length, 2);
+      expect(milkAgain.quantity, 2);
+      expect(cart.totalItemCount, 3);
+      expect(cart.total, closeTo(9.0, 1e-6));
+
+      cart.decrementItem(milkAgain.key);
+      expect(cart.totalItemCount, 2);
+      expect(cart.total, closeTo(5.5, 1e-6));
+
+      cart.clearAll();
+      expect(cart.items, isEmpty);
+      expect(cart.totalItemCount, 0);
+      expect(cart.total, 0.0);
     });
   });
 }

@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../data/app_database.dart';
 import '../models/models.dart';
 import '../services/app_settings_service.dart';
+import '../services/scan_cart_service.dart';
 import '../services/visual_matcher_service.dart';
 import '../utils/friendly_error.dart';
 import 'product_detail_screen.dart';
@@ -19,8 +20,15 @@ class ScannerScreen extends StatefulWidget {
   /// When [returnBarcodeOnly] is true, the scanner pops with the scanned code string
   /// instead of navigating to ProductDetailScreen (used by ProductFormScreen).
   final bool returnBarcodeOnly;
+  /// When true, scanning a matched product automatically adds its price to
+  /// [ScanCartService] (connected to the built-in Calculator).
+  final bool initialAddToCalculator;
 
-  const ScannerScreen({super.key, this.returnBarcodeOnly = false});
+  const ScannerScreen({
+    super.key,
+    this.returnBarcodeOnly = false,
+    this.initialAddToCalculator = false,
+  });
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
@@ -46,6 +54,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       );
 
   _ScanMode _mode = _ScanMode.barcode;
+  late bool _addToCalculatorMode = widget.initialAddToCalculator;
   bool _quickCountMode = false;
   bool _handlingScan = false;
   bool _cameraPausedForRoute = false;
@@ -145,6 +154,27 @@ class _ScannerScreenState extends State<ScannerScreen>
       if (!mounted) return;
 
       if (product != null) {
+        if (_addToCalculatorMode) {
+          final added = ScanCartService.instance.addProduct(product);
+          await SystemSound.play(SystemSoundType.click);
+          if (mounted) {
+            final settings = AppSettingsService.instance;
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Added ${added.name} (${settings.formatCurrency(added.unitPrice)})'
+                    ' ×${added.quantity} • Total: ${settings.formatCurrency(ScanCartService.instance.total)}',
+                  ),
+                  duration: const Duration(milliseconds: 1400),
+                ),
+              );
+          }
+          // Brief cooldown so holding the same barcode doesn't spam additions.
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          return;
+        }
         if (_quickCountMode) {
           final openDetails = await _showQuickCountSheet(product);
           if (openDetails == true && mounted) {
@@ -457,15 +487,84 @@ class _ScannerScreenState extends State<ScannerScreen>
                       }
                     },
                   ),
-                  if (_mode == _ScanMode.barcode)
+                  if (_mode == _ScanMode.barcode) ...[
+                    FilterChip(
+                      avatar: const Icon(Icons.calculate_outlined, size: 18),
+                      label: const Text('Add to Calc'),
+                      selected: _addToCalculatorMode,
+                      onSelected: (v) => setState(() {
+                        _addToCalculatorMode = v;
+                        if (v) _quickCountMode = false;
+                      }),
+                    ),
                     FilterChip(
                       avatar: const Icon(Icons.exposure_plus_1, size: 18),
                       label: const Text('Quick Count'),
                       selected: _quickCountMode,
-                      onSelected: (v) => setState(() => _quickCountMode = v),
+                      onSelected: (v) => setState(() {
+                        _quickCountMode = v;
+                        if (v) _addToCalculatorMode = false;
+                      }),
                     ),
+                  ],
                 ],
               ),
+            ),
+          if (!widget.returnBarcodeOnly && _addToCalculatorMode)
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                ScanCartService.instance,
+                AppSettingsService.instance,
+              ]),
+              builder: (context, _) {
+                final cart = ScanCartService.instance;
+                final totalText =
+                    AppSettingsService.instance.formatCurrency(cart.total);
+                return Material(
+                  color: cs.primaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.shopping_bag_outlined,
+                          size: 18,
+                          color: cs.onPrimaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${cart.totalItemCount} item${cart.totalItemCount == 1 ? '' : 's'} • $totalText',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: cs.onPrimaryContainer,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (cart.items.isNotEmpty)
+                          TextButton(
+                            onPressed: cart.clearAll,
+                            child: const Text('Clear All'),
+                          ),
+                        if (widget.initialAddToCalculator)
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('Done'),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           Expanded(
             child: _mode == _ScanMode.barcode
