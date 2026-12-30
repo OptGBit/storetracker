@@ -781,7 +781,11 @@ class AppDatabase {
               createdAt: t.createdAt,
             ))
         .toList();
-    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    list.sort((a, b) {
+      final cmp = b.createdAt.compareTo(a.createdAt);
+      if (cmp != 0) return cmp;
+      return (b.id ?? 0).compareTo(a.id ?? 0);
+    });
     return list.take(limit).toList();
   }
 
@@ -846,7 +850,11 @@ class AppDatabase {
               createdAt: s.createdAt,
             ))
         .toList();
-    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    list.sort((a, b) {
+      final cmp = b.createdAt.compareTo(a.createdAt);
+      if (cmp != 0) return cmp;
+      return (b.id ?? 0).compareTo(a.id ?? 0);
+    });
     return list.take(limit).toList();
   }
 
