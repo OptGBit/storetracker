@@ -28,6 +28,7 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
 
   @override
   void dispose() {
+    LocalSyncService.instance.setOnDataSynced(null);
     _hostCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();

@@ -4,6 +4,15 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.8.2] - 2026-12-30
+
+### Fixed (System Bug Audit)
+- **Calculator Manual Input After Scanning:** Fixed a bug where typing a fresh number or pressing `C` after scanning items appended onto the cart total (e.g. `50` → `505`). Now operators (`+`, `−`, `×`, `÷`, `%`, `±`, `⌫`, `=`) seed from the scanned total, while digits and `C` start cleanly.
+- **Calculator Undo `ScaffoldMessenger` Safety:** Captured `ScaffoldMessengerState` before displaying the item-removal SnackBar so tapping **Undo** still restores the item safely even after switching tabs.
+- **Local Sync Callback Leak:** Cleared `LocalSyncService.instance.setOnDataSynced(null)` in `LocalSyncScreen.dispose()` to prevent holding references to disposed screens.
+- **Local Sync Host URL Validation:** Stripped trailing slashes from host addresses (preventing `//sync` 404 errors) and validated `uri.host` is non-empty.
+- **Remote Sync Photo Extension Sanitization:** Validated incoming `ext` against `^\.[a-z0-9]{1,5}$` (defaulting to `.jpg`) in `local_sync_merge.dart` to block path-traversal filenames from untrusted payloads.
+
 ## [1.8.1] - 2026-12-30
 
 ### Fixed / Improved

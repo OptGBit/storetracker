@@ -159,9 +159,10 @@ Future<SyncMergeStats> mergeSyncPayloadIntoDb(
     if (entry is! Map) return null;
     final b64 = entry['b64'];
     if (b64 is! String || b64.isEmpty) return null;
-    final ext = (entry['ext'] is String && (entry['ext'] as String).isNotEmpty)
-        ? entry['ext'] as String
-        : '.jpg';
+    final rawExt = (entry['ext'] is String ? entry['ext'] as String : '')
+        .trim()
+        .toLowerCase();
+    final ext = RegExp(r'^\.[a-z0-9]{1,5}$').hasMatch(rawExt) ? rawExt : '.jpg';
     try {
       final bytes = Uint8List.fromList(base64Decode(b64));
       if (bytes.isEmpty) return null;

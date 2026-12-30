@@ -226,7 +226,7 @@ class LocalSyncService extends ChangeNotifier {
     if (_isSyncing) {
       throw StateError('A sync is already in progress.');
     }
-    final normalized = hostAddress.trim();
+    var normalized = hostAddress.trim().replaceAll(RegExp(r'/+$'), '');
     if (normalized.isEmpty) {
       throw const FormatException('Enter the host IP and port (e.g. 192.168.1.10:8765).');
     }
@@ -240,6 +240,9 @@ class LocalSyncService extends ChangeNotifier {
             ? '$normalized/sync'
             : 'http://$normalized/sync';
     final uri = Uri.parse(uriStr);
+    if (uri.host.isEmpty) {
+      throw const FormatException('Enter a valid host IP and port (e.g. 192.168.1.10:8765).');
+    }
 
     _isSyncing = true;
     _lastMessage = 'Syncing with ${uri.host}:${uri.port}...';

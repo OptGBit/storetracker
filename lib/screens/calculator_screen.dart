@@ -153,13 +153,15 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   final _engine = CalculatorEngine();
   bool _manualMode = false;
 
-  void _press(VoidCallback action) {
+  void _press(VoidCallback action, {bool seedFromCart = false}) {
     setState(() {
       if (!_manualMode && ScanCartService.instance.items.isNotEmpty) {
         _engine.clear();
-        _engine.inputDigit(
-          CalculatorEngine._formatNumber(ScanCartService.instance.total),
-        );
+        if (seedFromCart) {
+          _engine.inputDigit(
+            CalculatorEngine._formatNumber(ScanCartService.instance.total),
+          );
+        }
         _manualMode = true;
       }
       action();
@@ -282,10 +284,12 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                                     itemBuilder: (context, i) {
                                       final item = cart.items[i];
                                       void removeWithUndo() {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
                                         final removed =
                                             cart.removeItem(item.key);
                                         if (removed == null || !mounted) return;
-                                        ScaffoldMessenger.of(context)
+                                        messenger
                                           ..hideCurrentSnackBar()
                                           ..showSnackBar(
                                             SnackBar(
@@ -295,7 +299,6 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                                               action: SnackBarAction(
                                                 label: 'Undo',
                                                 onPressed: () {
-                                                  if (!mounted) return;
                                                   cart.restoreItem(removed);
                                                 },
                                               ),
@@ -473,13 +476,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         _row([
                           _btn('C', () => _press(_engine.clear),
                               bg: cs.errorContainer, fg: cs.onErrorContainer),
-                          _btn('⌫', () => _press(_engine.backspace),
+                          _btn('⌫', () => _press(_engine.backspace, seedFromCart: true),
                               bg: cs.surfaceContainerHighest),
-                          _btn('%', () => _press(_engine.percent),
+                          _btn('%', () => _press(_engine.percent, seedFromCart: true),
                               bg: cs.surfaceContainerHighest),
                           _btn(
                               '÷',
-                              () => _press(() => _engine.inputOperator('÷')),
+                              () => _press(() => _engine.inputOperator('÷'),
+                                  seedFromCart: true),
                               bg: cs.primaryContainer,
                               fg: cs.onPrimaryContainer),
                         ]),
@@ -489,7 +493,8 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                           _btn('9', () => _press(() => _engine.inputDigit('9'))),
                           _btn(
                               '×',
-                              () => _press(() => _engine.inputOperator('×')),
+                              () => _press(() => _engine.inputOperator('×'),
+                                  seedFromCart: true),
                               bg: cs.primaryContainer,
                               fg: cs.onPrimaryContainer),
                         ]),
@@ -499,7 +504,8 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                           _btn('6', () => _press(() => _engine.inputDigit('6'))),
                           _btn(
                               '−',
-                              () => _press(() => _engine.inputOperator('−')),
+                              () => _press(() => _engine.inputOperator('−'),
+                                  seedFromCart: true),
                               bg: cs.primaryContainer,
                               fg: cs.onPrimaryContainer),
                         ]),
@@ -509,15 +515,16 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                           _btn('3', () => _press(() => _engine.inputDigit('3'))),
                           _btn(
                               '+',
-                              () => _press(() => _engine.inputOperator('+')),
+                              () => _press(() => _engine.inputOperator('+'),
+                                  seedFromCart: true),
                               bg: cs.primaryContainer,
                               fg: cs.onPrimaryContainer),
                         ]),
                         _row([
-                          _btn('±', () => _press(_engine.toggleSign)),
+                          _btn('±', () => _press(_engine.toggleSign, seedFromCart: true)),
                           _btn('0', () => _press(() => _engine.inputDigit('0'))),
                           _btn('.', () => _press(() => _engine.inputDigit('.'))),
-                          _btn('=', () => _press(_engine.equals),
+                          _btn('=', () => _press(_engine.equals, seedFromCart: true),
                               bg: cs.primary, fg: cs.onPrimary),
                         ]),
                       ],
