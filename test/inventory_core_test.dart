@@ -612,6 +612,15 @@ void main() {
       expect(cart.totalItemCount, 2);
       expect(cart.total, closeTo(5.5, 1e-6));
 
+      final removed = cart.removeItem(milkAgain.key);
+      expect(removed, isNotNull);
+      expect(cart.items.length, 1);
+      expect(cart.total, closeTo(2.0, 1e-6));
+
+      cart.restoreItem(removed!);
+      expect(cart.items.length, 2);
+      expect(cart.total, closeTo(5.5, 1e-6));
+
       cart.clearAll();
       expect(cart.items, isEmpty);
       expect(cart.totalItemCount, 0);

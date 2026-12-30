@@ -102,8 +102,23 @@ class ScanCartService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeItem(String key) {
-    _items.removeWhere((i) => i.key == key);
+  ScannedCartItem? removeItem(String key) {
+    final idx = _items.indexWhere((i) => i.key == key);
+    if (idx < 0) return null;
+    final removed = _items.removeAt(idx);
+    notifyListeners();
+    return removed;
+  }
+
+  void restoreItem(ScannedCartItem item) {
+    final idx = _items.indexWhere((i) => i.key == item.key);
+    if (idx >= 0) {
+      _items[idx] = _items[idx].copyWith(
+        quantity: _items[idx].quantity + item.quantity,
+      );
+    } else {
+      _items.add(item);
+    }
     notifyListeners();
   }
 

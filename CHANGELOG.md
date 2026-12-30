@@ -4,6 +4,12 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.8.1] - 2026-12-30
+
+### Fixed / Improved
+- **Remove Single Scanned Item (Swipe / Delete + Undo):** On the **Calculator** scanned items list, you can now swipe left or tap the trash icon to remove a single item with an **Undo** toast (restoring exact quantity and price).
+- **One-Tap Undo on Scan Toast:** When **Add to Calc** scans a product (including accidental double-scans), the confirmation toast now includes an **Undo** button to immediately decrement/remove that scan without hitting **Clear All**.
+
 ## [1.8.0] - 2026-12-30
 
 ### Added

@@ -281,63 +281,113 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                                         const Divider(height: 1),
                                     itemBuilder: (context, i) {
                                       final item = cart.items[i];
-                                      return ListTile(
-                                        dense: true,
-                                        contentPadding:
-                                            const EdgeInsets.fromLTRB(
-                                          12,
-                                          2,
-                                          4,
-                                          2,
-                                        ),
-                                        title: Text(
-                                          item.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        subtitle: Text(
-                                          '${settings.formatCurrency(item.unitPrice)} × ${item.quantity} = ${settings.formatCurrency(item.lineTotal)}',
-                                          style: const TextStyle(
-                                            fontFeatures: [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                      void removeWithUndo() {
+                                        final removed =
+                                            cart.removeItem(item.key);
+                                        if (removed == null || !mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                          ..hideCurrentSnackBar()
+                                          ..showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Removed ${removed.name}',
+                                              ),
+                                              action: SnackBarAction(
+                                                label: 'Undo',
+                                                onPressed: () {
+                                                  if (!mounted) return;
+                                                  cart.restoreItem(removed);
+                                                },
+                                              ),
+                                            ),
+                                          );
+                                      }
+
+                                      return Dismissible(
+                                        key: ValueKey(item.key),
+                                        direction: DismissDirection.endToStart,
+                                        background: Container(
+                                          color: cs.errorContainer,
+                                          alignment: Alignment.centerRight,
+                                          padding: const EdgeInsets.only(
+                                            right: 16,
+                                          ),
+                                          child: Icon(
+                                            Icons.delete_outline,
+                                            color: cs.onErrorContainer,
                                           ),
                                         ),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(
-                                              tooltip: 'Decrease quantity',
-                                              iconSize: 20,
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              icon: const Icon(
-                                                Icons.remove_circle_outline,
-                                              ),
-                                              onPressed: () => cart
-                                                  .decrementItem(item.key),
+                                        onDismissed: (_) => removeWithUndo(),
+                                        child: ListTile(
+                                          dense: true,
+                                          contentPadding:
+                                              const EdgeInsets.fromLTRB(
+                                            12,
+                                            2,
+                                            4,
+                                            2,
+                                          ),
+                                          title: Text(
+                                            item.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          subtitle: Text(
+                                            '${settings.formatCurrency(item.unitPrice)} × ${item.quantity} = ${settings.formatCurrency(item.lineTotal)}',
+                                            style: const TextStyle(
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
                                             ),
-                                            Text(
-                                              '${item.quantity}',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontFeatures: [
-                                                  FontFeature.tabularFigures(),
-                                                ],
+                                          ),
+                                          trailing: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                tooltip: 'Decrease quantity',
+                                                iconSize: 20,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                icon: const Icon(
+                                                  Icons.remove_circle_outline,
+                                                ),
+                                                onPressed: () => cart
+                                                    .decrementItem(item.key),
                                               ),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Increase quantity',
-                                              iconSize: 20,
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              icon: const Icon(
-                                                Icons.add_circle_outline,
+                                              Text(
+                                                '${item.quantity}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontFeatures: [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
                                               ),
-                                              onPressed: () => cart
-                                                  .incrementItem(item.key),
-                                            ),
-                                          ],
+                                              IconButton(
+                                                tooltip: 'Increase quantity',
+                                                iconSize: 20,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                icon: const Icon(
+                                                  Icons.add_circle_outline,
+                                                ),
+                                                onPressed: () => cart
+                                                    .incrementItem(item.key),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Remove item',
+                                                iconSize: 20,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                icon: Icon(
+                                                  Icons.delete_outline,
+                                                  color: cs.error,
+                                                ),
+                                                onPressed: removeWithUndo,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       );
                                     },

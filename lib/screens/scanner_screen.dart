@@ -167,7 +167,13 @@ class _ScannerScreenState extends State<ScannerScreen>
                     'Added ${added.name} (${settings.formatCurrency(added.unitPrice)})'
                     ' ×${added.quantity} • Total: ${settings.formatCurrency(ScanCartService.instance.total)}',
                   ),
-                  duration: const Duration(milliseconds: 1400),
+                  duration: const Duration(milliseconds: 2200),
+                  action: SnackBarAction(
+                    label: 'Undo',
+                    onPressed: () {
+                      ScanCartService.instance.decrementItem(added.key);
+                    },
+                  ),
                 ),
               );
           }
