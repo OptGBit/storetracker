@@ -112,6 +112,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     setState(() {
       _scannerController = newController;
       _scannerKey++;
+      _zoomedIn = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -144,6 +145,18 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (raw == null) return;
 
     final code = raw.trim();
+    if (_addToCalculatorMode && !widget.returnBarcodeOnly) {
+      final now = DateTime.now();
+      final elapsed = _lastCalcBarcodeAt != null
+          ? now.difference(_lastCalcBarcodeAt!)
+          : const Duration(days: 1);
+      // Skip duplicate haptic/DB/log churn while holding the same barcode in view.
+      if (_lastCalcBarcode == code &&
+          elapsed < const Duration(milliseconds: 3500)) {
+        return;
+      }
+    }
+
     setState(() => _handlingScan = true);
     try {
       await HapticFeedback.mediumImpact();
@@ -165,17 +178,8 @@ class _ScannerScreenState extends State<ScannerScreen>
 
       if (product != null) {
         if (_addToCalculatorMode) {
-          final now = DateTime.now();
-          final isSameCode = _lastCalcBarcode == code;
-          final elapsed = _lastCalcBarcodeAt != null
-              ? now.difference(_lastCalcBarcodeAt!)
-              : const Duration(days: 1);
-          // Prevent accidental runaway adds when holding the same barcode in view.
-          if (isSameCode && elapsed < const Duration(milliseconds: 3500)) {
-            return;
-          }
           _lastCalcBarcode = code;
-          _lastCalcBarcodeAt = now;
+          _lastCalcBarcodeAt = DateTime.now();
 
           final added = ScanCartService.instance.addProduct(product);
           await SystemSound.play(SystemSoundType.click);
@@ -755,9 +759,12 @@ class _ScannerScreenState extends State<ScannerScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LiveVisualScanner(
-                active: _mode == _ScanMode.visual && !_matchingVisual,
-                onMatchesFound: (frameBytes, matches) async {
+              if (!_matchingVisual && !_cameraPausedForRoute)
+                LiveVisualScanner(
+                  active: _mode == _ScanMode.visual &&
+                      !_matchingVisual &&
+                      !_cameraPausedForRoute,
+                  onMatchesFound: (frameBytes, matches) async {
                   final thumbs = <int, Uint8List?>{};
                   for (final m in matches) {
                     final id = m.product.id;
@@ -849,11 +856,20 @@ class _ScannerScreenState extends State<ScannerScreen>
             onTap: () async {
               final id = match.product.id;
               if (id == null) return;
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ProductDetailScreen(productId: id),
-                ),
-              );
+              setState(() => _cameraPausedForRoute = true);
+              try {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ProductDetailScreen(productId: id),
+                  ),
+                );
+              } finally {
+                if (mounted) {
+                  setState(() => _cameraPausedForRoute = false);
+                } else {
+                  _cameraPausedForRoute = false;
+                }
+              }
               if (!mounted) return;
               await _refreshMatchedProduct(id);
             },

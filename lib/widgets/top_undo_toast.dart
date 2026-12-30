@@ -23,7 +23,11 @@ VoidCallback showTopUndoToast({
     dismissed = true;
     timer?.cancel();
     timer = null;
-    entry?.remove();
+    try {
+      entry?.remove();
+    } catch (_) {
+      // Overlay may already be disposed during rapid navigation.
+    }
     entry = null;
   }
 

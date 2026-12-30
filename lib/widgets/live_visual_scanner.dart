@@ -174,7 +174,7 @@ class _LiveVisualScannerState extends State<LiveVisualScanner>
     final ctrl = _controller;
     _controller = null;
     if (ctrl != null) {
-      unawaited(ctrl.dispose());
+      unawaited(ctrl.dispose().catchError((_) {}));
     }
     super.dispose();
   }

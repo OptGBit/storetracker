@@ -4,6 +4,14 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.11.5] - 2026-12-30
+
+### Fixed (Thorough Multi-Pass Bug Audit)
+- **Eliminated Duplicate Haptic & Scan-History Spam:** Moved the 3.5s same-barcode cooldown in **Add to Calc** before `HapticFeedback`, database lookup, and `logScan` so holding a barcode in view stays quiet and never floods `scan_history`.
+- **Visual Camera Release Before `Take Photo` / Navigation:** Unmounted `LiveVisualScanner` whenever a manual photo capture (`_matchingVisual`) or child route (`_cameraPausedForRoute`) is active so Android never experiences two cameras fighting over hardware or background frame polling.
+- **Safe `CameraController` & Top Undo Toast Disposal:** Caught transient CameraX `dispose()` races in `LiveVisualScanner` and guarded `OverlayEntry.remove()` in `showTopUndoToast` against rapid route pops.
+- **Reset Zoom Label on Camera Retry:** `_retryCamera()` now resets the `1× / 2×` zoom indicator back to `1×` to match the new camera controller.
+
 ## [1.11.4] - 2026-12-30
 
 ### Improved (Barcode Scanner Accuracy)
