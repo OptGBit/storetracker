@@ -1,7 +1,7 @@
 name: storetracker
 description: 100% offline, local-first product inventory tracker with on-device barcode and visual product scanning.
 publish_to: "none"
-version: 1.8.2+11
+version: 1.9.0+12
 
 environment:
   sdk: ">=3.9.0 <4.0.0"
@@ -24,6 +24,7 @@ dependencies:
   shared_preferences: ^2.3.2
   crypto: ^3.0.5
   intl: ^0.20.2
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

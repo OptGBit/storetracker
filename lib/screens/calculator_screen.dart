@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_settings_service.dart';
@@ -152,6 +154,92 @@ class CalculatorScreen extends StatefulWidget {
 class _CalculatorScreenState extends State<CalculatorScreen> {
   final _engine = CalculatorEngine();
   bool _manualMode = false;
+  OverlayEntry? _undoOverlay;
+  Timer? _undoTimer;
+
+  @override
+  void dispose() {
+    _dismissUndoToast();
+    super.dispose();
+  }
+
+  void _dismissUndoToast() {
+    _undoTimer?.cancel();
+    _undoTimer = null;
+    _undoOverlay?.remove();
+    _undoOverlay = null;
+  }
+
+  void _showTopUndoToast(ScannedCartItem removed) {
+    _dismissUndoToast();
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+
+    final entry = OverlayEntry(
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return Positioned(
+          top: MediaQuery.of(ctx).padding.top + 12,
+          left: 16,
+          right: 16,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Material(
+                color: cs.surfaceContainerHigh,
+                elevation: 4,
+                shadowColor: Colors.black.withValues(alpha: 0.25),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: cs.outlineVariant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Removed ${removed.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                                color: cs.onSurface,
+                              ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () {
+                          ScanCartService.instance.restoreItem(removed);
+                          _dismissUndoToast();
+                        },
+                        child: const Text('Undo'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    _undoOverlay = entry;
+    overlay.insert(entry);
+    _undoTimer = Timer(const Duration(seconds: 3), _dismissUndoToast);
+  }
 
   void _press(VoidCallback action, {bool seedFromCart = false}) {
     setState(() {
@@ -284,26 +372,10 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                                     itemBuilder: (context, i) {
                                       final item = cart.items[i];
                                       void removeWithUndo() {
-                                        final messenger =
-                                            ScaffoldMessenger.of(context);
                                         final removed =
                                             cart.removeItem(item.key);
                                         if (removed == null || !mounted) return;
-                                        messenger
-                                          ..hideCurrentSnackBar()
-                                          ..showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Removed ${removed.name}',
-                                              ),
-                                              action: SnackBarAction(
-                                                label: 'Undo',
-                                                onPressed: () {
-                                                  cart.restoreItem(removed);
-                                                },
-                                              ),
-                                            ),
-                                          );
+                                        _showTopUndoToast(removed);
                                       }
 
                                       return Dismissible(

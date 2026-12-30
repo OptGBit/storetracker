@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/local_sync_service.dart';
 import '../utils/friendly_error.dart';
@@ -245,6 +246,42 @@ class _LocalSyncScreenState extends State<LocalSyncScreen> {
                                     'Sync requests completed: ${sync.hostSyncCount}',
                                     style: Theme.of(context).textTheme.bodySmall,
                                   ),
+                                  if (sync.pairingCode.isNotEmpty) ...[
+                                    const SizedBox(height: 16),
+                                    Center(
+                                      child: Column(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(10),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color: cs.outlineVariant,
+                                              ),
+                                            ),
+                                            child: QrImageView(
+                                              data: sync.pairingCode,
+                                              version: QrVersions.auto,
+                                              size: 180,
+                                              backgroundColor: Colors.white,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            'Scan this QR code from Device 2 to connect',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

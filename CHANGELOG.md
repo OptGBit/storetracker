@@ -4,6 +4,12 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.9.0] - 2026-12-30
+
+### Added
+- **QR Code Pairing for Local Wi-Fi Sync:** Device 1 (Host) now displays a scannable QR code (`qr_flutter`) right below the Host Address & Pairing PIN — Device 2 simply taps **Scan** to connect and sync automatically.
+- **Compact Top Undo Popup:** Removing an item from the **Calculator** scanned items list now shows a small, theme-matched floating Undo popup at the top of the screen instead of a bottom SnackBar (auto-dismisses after 3 seconds).
+
 ## [1.8.2] - 2026-12-30
 
 ### Fixed (System Bug Audit)
