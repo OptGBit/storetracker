@@ -151,8 +151,21 @@ void main() {
     test('CRUD, UNIQUE constraints, stock audit log, photo & embedding cleanup, and cascade delete', () async {
       final db = web_db.AppDatabase.instance;
       final cats = await db.getCategories();
-      expect(cats.length, 5);
+      expect(cats.length, 8);
+      expect(cats.map((c) => c.name), containsAll(['Canned Goods', 'Hygiene', 'School Supplies']));
       expect(() => db.getOrCreateCategory('   '), throwsArgumentError);
+
+      final customCat = await db.getOrCreateCategory('Snacks');
+      await db.renameCategory(customCat.id!, 'Chips & Snacks');
+      expect(
+        (await db.getCategories()).any((c) => c.name == 'Chips & Snacks'),
+        isTrue,
+      );
+      await db.deleteCategory(customCat.id!);
+      expect(
+        (await db.getCategories()).any((c) => c.id == customCat.id),
+        isFalse,
+      );
 
       final now = DateTime(2026, 12, 30, 10, 0);
       final photo1 = await db.saveProductPhotoBytes(Uint8List.fromList([1, 2, 3]));

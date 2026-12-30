@@ -205,7 +205,16 @@ class AppDatabase {
       'CREATE INDEX idx_scan_history_created ON scan_history(created_at DESC)',
     );
 
-    const defaults = ['General', 'Food & Beverage', 'Electronics', 'Hardware', 'Supplies'];
+    const defaults = [
+      'General',
+      'Food & Beverage',
+      'Canned Goods',
+      'Hygiene',
+      'School Supplies',
+      'Electronics',
+      'Hardware',
+      'Supplies',
+    ];
     for (final name in defaults) {
       await db.insert('categories', {'name': name},
           conflictAlgorithm: ConflictAlgorithm.ignore);
@@ -237,6 +246,34 @@ class AppDatabase {
     if (existing.isNotEmpty) return Category.fromMap(existing.first);
     final id = await db.insert('categories', {'name': trimmed});
     return Category(id: id, name: trimmed);
+  }
+
+  Future<void> renameCategory(int id, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(newName, 'newName', 'Category name cannot be empty');
+    }
+    final db = await database;
+    final duplicate = await db.query(
+      'categories',
+      where: 'LOWER(name) = LOWER(?) AND id != ?',
+      whereArgs: [trimmed, id],
+      limit: 1,
+    );
+    if (duplicate.isNotEmpty) {
+      throw StateError('UNIQUE constraint failed: categories.name');
+    }
+    await db.update(
+      'categories',
+      {'name': trimmed},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteCategory(int id) async {
+    final db = await database;
+    await db.delete('categories', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<List<String>> getSuppliers() async {

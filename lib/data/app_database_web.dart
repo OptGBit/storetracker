@@ -89,6 +89,9 @@ class AppDatabase {
     const defaults = [
       'General',
       'Food & Beverage',
+      'Canned Goods',
+      'Hygiene',
+      'School Supplies',
       'Electronics',
       'Hardware',
       'Supplies',
@@ -487,6 +490,39 @@ class AppDatabase {
       final created = Category(id: _nextCategoryId++, name: trimmed);
       _categories.add(created);
       return created;
+    });
+  }
+
+  Future<void> renameCategory(int id, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+        newName,
+        'newName',
+        'Category name cannot be empty',
+      );
+    }
+    await _ensureLoaded();
+    final idx = _categories.indexWhere((c) => c.id == id);
+    if (idx < 0) return;
+    final lower = trimmed.toLowerCase();
+    if (_categories.any((c) => c.id != id && c.name.toLowerCase() == lower)) {
+      throw StateError('UNIQUE constraint failed: categories.name');
+    }
+    await _mutateAndPersist(() {
+      _categories[idx] = Category(id: id, name: trimmed);
+    });
+  }
+
+  Future<void> deleteCategory(int id) async {
+    await _ensureLoaded();
+    await _mutateAndPersist(() {
+      _categories.removeWhere((c) => c.id == id);
+      for (var i = 0; i < _products.length; i++) {
+        if (_products[i].categoryId == id) {
+          _products[i] = _products[i].copyWith(clearCategory: true);
+        }
+      }
     });
   }
 

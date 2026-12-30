@@ -5,6 +5,7 @@ import '../services/app_settings_service.dart';
 import '../services/backup_export_service.dart';
 import '../services/visual_matcher_service.dart';
 import '../utils/friendly_error.dart';
+import 'categories_screen.dart';
 import 'local_sync_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -248,6 +249,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: const Text('Change PIN'),
               ),
             ),
+          const SizedBox(height: 20),
+          Text('Catalog', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.label_outline_rounded),
+              title: const Text('Manage Categories'),
+              subtitle: const Text(
+                'Add, rename, or remove categories (Canned Goods, Hygiene, School Supplies, etc.)',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const CategoriesScreen(),
+                  ),
+                );
+                if (mounted) widget.onDataRestored();
+              },
+            ),
+          ),
           const SizedBox(height: 20),
           Text('Multi-Device Sync',
               style: Theme.of(context).textTheme.titleMedium),

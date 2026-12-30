@@ -4,6 +4,13 @@ All notable changes to **StoreTracker** are documented in this file.
 
 > **Versioning Policy:** Feature / major updates increment the minor version (`1.x.0`), and bug-fix releases increment the patch version (`1.x.1`, `1.x.2`, ...).
 
+## [1.8.0] - 2026-12-30
+
+### Added
+- **Manage Categories Screen (`Settings → Catalog → Manage Categories`):** Add, rename, and delete product categories with live product counts, duplicate/empty validation, and safe delete (products in a deleted category become Uncategorized without deleting any items).
+- **New Starter Store Categories:** Added **Canned Goods**, **Hygiene**, and **School Supplies** to the default categories list on both SQLite and Web storage.
+- **Database & Test Support:** Added `renameCategory()` and `deleteCategory()` in both `app_database_io.dart` and `app_database_web.dart` with unit test coverage.
+
 ## [1.7.0] - 2026-12-30
 
 ### Added
